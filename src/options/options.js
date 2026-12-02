@@ -1,28 +1,8 @@
 (() => {
   'use strict';
 
-  const SYNC_KEYS = {
-    titleKeywords: 'btfTitleKeywords',
-    upKeywords: 'btfUpKeywords',
-    categoryKeywords: 'btfCategoryKeywords',
-    tagKeywords: 'btfTagKeywords',
-    specialTypes: 'btfSpecialTypes',
-    specialTypesVersion: 'btfSpecialTypesVersion',
-    legacyTitleKeywords: 'blockedKeywords'
-  };
-  const LOCAL_KEYS = {
-    blockedUpNames: 'btfBlockedUpNames',
-    blockedUps: 'btfBlockedUps',
-    blockedOrder: 'btfBlockedOrder',
-    sharedMeta: 'btfSharedFileMeta'
-  };
-  const DEFAULTS = {
-    titleKeywords: ['大型纪录片'],
-    upKeywords: ['纪录片', '记录片'],
-    categoryKeywords: [],
-    tagKeywords: [],
-    specialTypes: BTFSpecialTypes.DEFAULT_TYPES
-  };
+  const Config = globalThis.BTFConfig;
+  const { LOCAL_KEYS } = Config;
 
   const folderName = document.querySelector('#folder-name');
   const permissionState = document.querySelector('#permission-state');
@@ -51,50 +31,14 @@
   }
 
   async function loadLocalSettings() {
-    const syncData = await storageGet('sync', {
-      [SYNC_KEYS.titleKeywords]: null,
-      [SYNC_KEYS.upKeywords]: DEFAULTS.upKeywords,
-      [SYNC_KEYS.categoryKeywords]: DEFAULTS.categoryKeywords,
-      [SYNC_KEYS.tagKeywords]: DEFAULTS.tagKeywords,
-      [SYNC_KEYS.specialTypes]: DEFAULTS.specialTypes,
-      [SYNC_KEYS.legacyTitleKeywords]: DEFAULTS.titleKeywords
-    });
-    const localData = await storageGet('local', {
-      [LOCAL_KEYS.blockedUpNames]: [],
-      [LOCAL_KEYS.blockedUps]: [],
-      [LOCAL_KEYS.blockedOrder]: []
-    });
-    return BTFSharedState.normalizeSettings({
-      titleKeywords: syncData[SYNC_KEYS.titleKeywords]
-        ?? syncData[SYNC_KEYS.legacyTitleKeywords]
-        ?? DEFAULTS.titleKeywords,
-      upKeywords: syncData[SYNC_KEYS.upKeywords],
-      categoryKeywords: syncData[SYNC_KEYS.categoryKeywords],
-      tagKeywords: syncData[SYNC_KEYS.tagKeywords],
-      specialTypes: syncData[SYNC_KEYS.specialTypes],
-      blockedUpNames: localData[LOCAL_KEYS.blockedUpNames],
-      blockedUps: localData[LOCAL_KEYS.blockedUps],
-      blockedOrder: localData[LOCAL_KEYS.blockedOrder]
-    });
+    const syncData = await storageGet('sync', Config.syncDefaults());
+    const localData = await storageGet('local', Config.localRuleDefaults());
+    return BTFSharedState.normalizeSettings(Config.readSettings(syncData, localData).settings);
   }
 
   async function applySettings(settings) {
-    const next = BTFSharedState.normalizeSettings(settings);
-    await Promise.all([
-      storageSet('sync', {
-        [SYNC_KEYS.titleKeywords]: next.titleKeywords,
-        [SYNC_KEYS.upKeywords]: next.upKeywords,
-        [SYNC_KEYS.categoryKeywords]: next.categoryKeywords,
-        [SYNC_KEYS.tagKeywords]: next.tagKeywords,
-        [SYNC_KEYS.specialTypes]: next.specialTypes,
-        [SYNC_KEYS.specialTypesVersion]: BTFSpecialTypes.VERSION
-      }),
-      storageSet('local', {
-        [LOCAL_KEYS.blockedUpNames]: next.blockedUpNames,
-        [LOCAL_KEYS.blockedUps]: next.blockedUps,
-        [LOCAL_KEYS.blockedOrder]: next.blockedOrder
-      })
-    ]);
+    const writes = Config.sharedStorageWrites(BTFSharedState.normalizeSettings(settings));
+    await Promise.all([storageSet('sync', writes.sync), storageSet('local', writes.local)]);
   }
 
   async function getSharedMeta() {
@@ -131,7 +75,7 @@
     }
     await setSharedMeta({ lastRevision: envelope.revision, dirty: false, base: envelope.settings });
     renderConnected();
-    setActionStatus(`合并完成：${next.blockedUpNames.length + next.blockedUps.length} 条屏蔽名单记录`);
+    setActionStatus(`合并完成：${next.blockedUpNames.length + next.blockedUps.length} 个UP、${next.blockedVideos.length} 个视频`);
   }
 
   function setActionStatus(message, isError = false) {

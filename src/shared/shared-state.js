@@ -33,6 +33,29 @@
     return [...merged.values()];
   }
 
+  // Blocked videos are keyed by BV id; the newest title/UP name wins.
+  function normalizeBlockedVideos(value) {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    const merged = new Map();
+    value.forEach((item) => {
+      const bvid = String(item?.bvid || '').match(/BV[0-9A-Za-z]{10}/i)?.[0];
+      if (!bvid) {
+        return;
+      }
+      const key = `BV${bvid.slice(2)}`;
+      const existing = merged.get(key) || {};
+      merged.set(key, {
+        bvid: key,
+        title: String(item?.title || existing.title || '').trim().slice(0, 200),
+        upName: String(item?.upName || existing.upName || '').trim().slice(0, 80),
+        addedAt: Math.max(Number(item?.addedAt) || 0, Number(existing.addedAt) || 0)
+      });
+    });
+    return [...merged.values()];
+  }
+
   function normalizeSettings(value = {}) {
     const blockedUpNames = normalizeList(value.blockedUpNames);
     const blockedUps = normalizeBlockedUps(value.blockedUps);
@@ -59,7 +82,8 @@
       specialTypes: normalizeList(value.specialTypes),
       blockedUpNames,
       blockedUps,
-      blockedOrder
+      blockedOrder,
+      blockedVideos: normalizeBlockedVideos(value.blockedVideos)
     };
   }
 
@@ -84,7 +108,8 @@
       specialTypes: normalizeList([...a.specialTypes, ...b.specialTypes]),
       blockedUpNames: normalizeList([...a.blockedUpNames, ...b.blockedUpNames]),
       blockedUps: [...blockedUps.values()],
-      blockedOrder: normalizeList([...b.blockedOrder, ...a.blockedOrder])
+      blockedOrder: normalizeList([...b.blockedOrder, ...a.blockedOrder]),
+      blockedVideos: normalizeBlockedVideos([...a.blockedVideos, ...b.blockedVideos])
     };
   }
 
@@ -134,13 +159,20 @@
         source: mine.source === 'official' || theirs.source === 'official' ? 'official' : 'manual'
       })
     );
+    const blockedVideos = mergeKeyed(
+      base.blockedVideos,
+      local.blockedVideos,
+      remote.blockedVideos,
+      (item) => item.bvid,
+      (mine, theirs) => ({ ...theirs, ...mine, title: mine.title || theirs.title })
+    );
     const present = new Set([
       ...blockedUps.map((item) => `uid:${item.uid}`),
       ...lists.blockedUpNames.map((name) => `name:${name.toLocaleLowerCase()}`)
     ]);
     const blockedOrder = normalizeList([...local.blockedOrder, ...remote.blockedOrder])
       .filter((key) => present.has(key));
-    return normalizeSettings({ ...lists, blockedUps, blockedOrder });
+    return normalizeSettings({ ...lists, blockedUps, blockedOrder, blockedVideos });
   }
 
   // Use the three-way merge only when the stored snapshot really describes the

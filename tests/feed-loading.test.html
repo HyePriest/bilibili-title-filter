@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <title>B站下一批推荐加载验证</title>
-<link rel="stylesheet" href="/content.css">
+<link rel="stylesheet" href="/src/content/filter.css">
 <style>
   body { margin: 20px; font: 15px/1.5 system-ui; }
   #grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
@@ -127,14 +127,18 @@
     document.querySelector('#checks').append(item);
   }
 </script>
-<script src="/special-types.js"></script>
-<script src="/quality.js"></script>
-<script src="/feed-loader.js"></script>
+<script src="/src/shared/special-types.js"></script>
+<script src="/src/shared/config.js"></script>
+<script src="/src/shared/matcher.js"></script>
+<script src="/src/shared/quality.js"></script>
+<script src="/src/content/cards.js"></script>
+<script src="/src/content/feed-loader.js"></script>
+<script src="/src/content/actions.js"></script>
 <script>
   // Control case: keep the filter but remove only its new loading notifications.
   if (mode === 'disabled') window.BTFFeedLoader = { create: () => ({ schedule() {}, dispose() {} }) };
 </script>
-<script src="/content.js"></script>
+<script src="/src/content/filter.js"></script>
 <script>
   (async () => {
     await settle();

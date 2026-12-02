@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <title>B站过滤：卡片刷新回归验证</title>
-<link rel="stylesheet" href="/content.css">
+<link rel="stylesheet" href="/src/content/filter.css">
 <style>
   body { font: 15px/1.6 system-ui; margin: 24px; }
   #grid { display: grid; grid-template-columns: repeat(3, 180px); gap: 12px; }
@@ -82,10 +82,14 @@
   document.querySelector('#header').append(card('header-card', 'block-me header'));
   if (!delayedMount) document.querySelector('#mount').append(main);
 </script>
-<script src="/special-types.js"></script>
-<script src="/quality.js"></script>
-<script src="/feed-loader.js"></script>
-<script src="/content.js"></script>
+<script src="/src/shared/special-types.js"></script>
+<script src="/src/shared/config.js"></script>
+<script src="/src/shared/matcher.js"></script>
+<script src="/src/shared/quality.js"></script>
+<script src="/src/content/cards.js"></script>
+<script src="/src/content/feed-loader.js"></script>
+<script src="/src/content/actions.js"></script>
+<script src="/src/content/filter.js"></script>
 <script>
   (async () => {
     await settle();

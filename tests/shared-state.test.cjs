@@ -2,7 +2,7 @@
 // node tests/shared-state.test.cjs
 const assert = require('node:assert/strict');
 const path = require('node:path');
-require(path.join(__dirname, '..', 'shared-state.js'));
+require(path.join(__dirname, '..', 'src', 'shared', 'shared-state.js'));
 const S = globalThis.BTFSharedState;
 
 const up = (uid, name, source = 'manual') => ({ uid, name, source });
@@ -43,5 +43,14 @@ assert.equal(off.blockedUps.find((u) => u.uid === '100').source, 'official');
 
 // One-digit UIDs are accepted.
 assert.equal(S.normalizeSettings({ blockedUps: [up('7', 'S')] }).blockedUps.length, 1);
+
+// Blocked videos: three-way merge propagates deletions and keeps additions.
+const vbase = S.normalizeSettings({ blockedVideos: [{ bvid: 'BV1aaaaaaaaa' }, { bvid: 'BV1bbbbbbbbb' }] });
+const vlocal = S.normalizeSettings({ blockedVideos: [{ bvid: 'BV1aaaaaaaaa' }] });
+const vremote = S.normalizeSettings({ blockedVideos: [...vbase.blockedVideos, { bvid: 'BV1ccccccccc', title: 'C' }] });
+assert.deepEqual(S.threeWayMerge(vbase, vlocal, vremote).blockedVideos.map((v) => v.bvid).sort(), ['BV1aaaaaaaaa', 'BV1ccccccccc']);
+assert.equal(S.mergeSettings(vlocal, vremote).blockedVideos.length, 3);
+// Files written by older versions (no blockedVideos) still load.
+assert.deepEqual(S.normalizeSettings({ titleKeywords: ['x'] }).blockedVideos, []);
 
 console.log('shared-state tests passed');

@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 
 class Element {
@@ -12,36 +13,43 @@ class Element {
   focus() { this.focused = true; }
   select() { this.selected = true; }
 }
+
+const context = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/shared/matcher.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/popup/tag-editor.js'), 'utf8'), context);
+const TagEditor = context.BTFTagEditor;
+const Matcher = context.BTFMatcher;
+
 function fixture(store = {}) {
   const list = new Element();
   const input = new Element();
   const root = new Element();
   root.id = 'title-editor';
-  root.querySelector = selector => selector === 'input' ? input : list;
+  root.querySelector = (selector) => (selector === 'input' ? input : list);
   const writes = [];
   const statuses = [];
   let fail = false;
-  const source = fs.readFileSync(require('node:path').join(__dirname, '../popup.js'), 'utf8');
-  const context = vm.createContext({
-    normalizeList: values => [...new Set(values)],
+  const clipboard = { writeText: async (text) => { clipboard.copied = text; } };
+  const deps = {
+    normalizeList: (values) => [...new Set(values)],
     createElement: () => new Element(),
     storageGet: async () => store,
     storageSet: async (_, values) => {
       if (fail) throw Error('disk full');
       Object.assign(store, structuredClone(values));
     },
-    setStatus: message => statuses.push(message),
-    navigator: { clipboard: { writeText: async text => { context.copied = text; } } }
-  });
-  vm.runInContext(source.slice(source.indexOf('  class TagEditor {'), source.indexOf('  async function saveSync')) + '\nglobalThis.Editor = TagEditor;', context);
-  const editor = new context.Editor(root, ['甲', '乙', '丙'], new Element(), values => writes.push([...values]));
-  return { editor, input, root, list, store, writes, statuses, context, fail: () => { fail = true; } };
+    setStatus: (message) => statuses.push(message),
+    validate: (value) => (Matcher.isValidKeyword(value) ? '' : `invalid ${value}`),
+    clipboard
+  };
+  const editor = new TagEditor(root, ['甲', '乙', '丙'], new Element(), (values) => writes.push([...values]), deps);
+  return { editor, input, root, list, store, writes, statuses, clipboard, fail: () => { fail = true; } };
 }
 
 test('holding Backspace in an empty input cannot delete any saved keyword', async () => {
   const f = fixture();
   await Promise.resolve();
-  for (let n = 0; n < 100; n++) f.input.handlers.keydown({ key: 'Backspace', repeat: n > 0 });
+  for (let n = 0; n < 100; n += 1) f.input.handlers.keydown({ key: 'Backspace', repeat: n > 0 });
   assert.deepEqual([...f.editor.values], ['甲', '乙', '丙']);
   assert.equal(f.writes.length, 0);
 });
@@ -57,7 +65,7 @@ test('clicking keyword text leaves selection alone; clicking background focuses 
 test('copy all and Ctrl+A expose newline-separated keywords without changing rules', async () => {
   const f = fixture();
   await f.editor.copyAll();
-  assert.equal(f.context.copied, '甲\n乙\n丙');
+  assert.equal(f.clipboard.copied, '甲\n乙\n丙');
   f.input.handlers.keydown({ key: 'a', ctrlKey: true, preventDefault() {} });
   assert.equal(f.editor.copyText.selected, true);
   assert.equal(f.writes.length, 0);
@@ -93,4 +101,13 @@ test('composition Enter does not prematurely submit a Chinese keyword', () => {
   f.input.handlers.keydown({ key: 'Enter', isComposing: true });
   assert.equal(f.input.value, '中文');
   assert.equal(f.writes.length, 0);
+});
+
+test('regex keywords keep their commas; invalid regex is rejected', () => {
+  const f = fixture();
+  f.editor.addFromText('/第\\d{1,3}集/');
+  assert.deepEqual(f.writes.at(-1), ['甲', '乙', '丙', '/第\\d{1,3}集/']);
+  f.editor.addFromText('/([/');
+  assert.equal(f.writes.length, 1);
+  assert.match(f.statuses.at(-1), /invalid/);
 });
