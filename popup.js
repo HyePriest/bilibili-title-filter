@@ -107,7 +107,7 @@
     const merged = new Map();
     value.forEach((item) => {
       const uid = String(item?.uid || '').trim();
-      if (!/^\d{2,}$/.test(uid) || merged.has(uid)) {
+      if (!/^\d+$/.test(uid) || merged.has(uid)) {
         return;
       }
       merged.set(uid, {
@@ -167,8 +167,8 @@
     });
     const meta = data[LOCAL_KEYS.sharedMeta];
     return meta && typeof meta === 'object'
-      ? { lastRevision: meta.lastRevision ?? null, dirty: meta.dirty === true }
-      : { lastRevision: null, dirty: false };
+      ? { lastRevision: meta.lastRevision ?? null, dirty: meta.dirty === true, base: meta.base || null }
+      : { lastRevision: null, dirty: false, base: null };
   }
 
   function setSharedMeta(meta) {
@@ -221,7 +221,7 @@
     refreshEditorsFromState();
   }
 
-  async function mergeSharedState(forceUnion = false) {
+  async function mergeSharedState(forceMerge = false) {
     if (!sharedDirectoryHandle) {
       return;
     }
@@ -232,8 +232,8 @@
     let next = local;
     let envelope = remote;
 
-    if (forceUnion || meta.lastRevision === null || meta.dirty || remote.revision === 0) {
-      next = BTFSharedState.mergeSettings(remote.settings, local);
+    if (forceMerge || meta.lastRevision === null || meta.dirty || remote.revision === 0) {
+      next = BTFSharedState.mergeForSync(meta, local, remote);
       envelope = await BTFSharedState.write(sharedDirectoryHandle, next, remote.revision);
       await applySharedSettings(next);
     } else if (remote.revision !== meta.lastRevision) {
@@ -241,7 +241,7 @@
       await applySharedSettings(next);
     }
 
-    await setSharedMeta({ lastRevision: envelope.revision, dirty: false });
+    await setSharedMeta({ lastRevision: envelope.revision, dirty: false, base: envelope.settings });
     sharedReady = true;
     renderSharedState('connected', '', sharedDirectoryHandle.name);
   }
@@ -280,7 +280,7 @@
         return;
       }
       await mergeSharedState(true);
-      setStatus('已读取共享文件并与当前规则取并集');
+      setStatus('已读取共享文件并与当前规则合并');
     } catch (error) {
       if (error?.name !== 'AbortError') {
         renderSharedState('warning', error.message);
@@ -302,11 +302,11 @@
     const remote = await BTFSharedState.read(sharedDirectoryHandle);
     let next = sharedSettingsSnapshot();
     if (meta.lastRevision !== null && remote.revision !== meta.lastRevision) {
-      next = BTFSharedState.mergeSettings(remote.settings, next);
+      next = BTFSharedState.mergeForSync(meta, next, remote);
       await applySharedSettings(next);
     }
     const envelope = await BTFSharedState.write(sharedDirectoryHandle, next, remote.revision);
-    await setSharedMeta({ lastRevision: envelope.revision, dirty: false });
+    await setSharedMeta({ lastRevision: envelope.revision, dirty: false, base: envelope.settings });
     renderSharedState('connected', '', sharedDirectoryHandle.name);
   }
 
@@ -357,18 +357,47 @@
       this.counter = counter;
       this.values = normalizeList(values);
       this.onChange = onChange;
+      this.deleted = [];
+      this.busy = true;
+      this.backupKey = `btfDeletedKeywords:${root.id}`;
+      const actions = createElement('div', 'keyword-actions');
+      const copy = createElement('button', '', '复制全部');
+      copy.type = 'button';
+      this.undoButton = createElement('button', '', '撤销删除');
+      this.undoButton.type = 'button';
+      this.copyText = createElement('textarea', 'keyword-copy');
+      this.copyText.readOnly = true;
+      this.copyText.hidden = true;
+      this.copyText.setAttribute('aria-label', '全部关键词，可按 Ctrl+C 复制');
+      actions.append(copy, this.undoButton);
+      root.append(actions, this.copyText);
+      copy.addEventListener('click', () => this.copyAll());
+      this.undoButton.addEventListener('click', () => this.undoRemove());
       this.bind();
       this.render();
+      storageGet('local', { [this.backupKey]: [] }).then((data) => {
+        this.deleted = Array.isArray(data[this.backupKey]) ? data[this.backupKey] : [];
+        this.busy = false;
+        this.updateUndo();
+      }).catch(() => {
+        setStatus('删除备份读取失败，请重新打开后重试', true);
+      });
     }
 
     bind() {
-      this.root.addEventListener('click', () => this.input.focus());
+      this.root.addEventListener('click', (event) => {
+        if (event.target === this.root || event.target === this.list) this.input.focus();
+      });
       this.input.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && !this.input.value) {
+          event.preventDefault();
+          this.selectAll();
+          return;
+        }
         if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
           event.preventDefault();
           this.addFromText(this.input.value);
-        } else if (event.key === 'Backspace' && !this.input.value && this.values.length) {
-          this.remove(this.values[this.values.length - 1]);
         }
       });
       this.input.addEventListener('blur', () => {
@@ -397,9 +426,66 @@
       this.commit();
     }
 
-    remove(value) {
-      this.values = this.values.filter((item) => item !== value);
-      this.commit();
+    updateUndo() {
+      this.undoButton.disabled = this.busy || !this.deleted.length;
+    }
+
+    selectAll() {
+      this.copyText.hidden = false;
+      this.copyText.value = this.values.join('\n');
+      this.copyText.focus();
+      this.copyText.select();
+    }
+
+    async copyAll() {
+      this.selectAll();
+      try {
+        await navigator.clipboard.writeText(this.copyText.value);
+        setStatus(`已复制 ${this.values.length} 项`);
+      } catch {
+        setStatus('关键词已选中，请按 Ctrl+C 复制');
+      }
+    }
+
+    async remove(value) {
+      const index = this.values.indexOf(value);
+      if (this.busy || index < 0) return;
+      this.busy = true;
+      this.updateUndo();
+      try {
+        const deleted = [...this.deleted, { value, index }].slice(-100);
+        // Save recovery data before changing either the rules or the shared file.
+        await storageSet('local', { [this.backupKey]: deleted });
+        this.deleted = deleted;
+        this.values = this.values.filter((item) => item !== value);
+        this.commit();
+      } catch (error) {
+        setStatus(`删除未执行，备份失败：${error.message}`, true);
+      } finally {
+        this.busy = false;
+        this.updateUndo();
+      }
+    }
+
+    async undoRemove() {
+      if (this.busy || !this.deleted.length) return;
+      this.busy = true;
+      this.updateUndo();
+      const item = this.deleted[this.deleted.length - 1];
+      try {
+        if (!this.values.includes(item.value)) {
+          this.values.splice(Math.min(item.index, this.values.length), 0, item.value);
+          this.commit();
+        }
+        const remaining = this.deleted.slice(0, -1);
+        await storageSet('local', { [this.backupKey]: remaining });
+        this.deleted = remaining;
+      } catch (error) {
+        setStatus(`撤销备份更新失败：${error.message}`, true);
+      } finally {
+        this.busy = false;
+        this.updateUndo();
+      }
     }
 
     setValues(values, shouldCommit = false) {
@@ -431,6 +517,8 @@
         this.list.append(tag);
       });
       this.counter.textContent = String(this.values.length);
+      this.copyText.value = this.values.join('\n');
+      this.updateUndo();
     }
   }
 
@@ -485,13 +573,24 @@
 
   async function loadCurrentPage() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id || !tab.url?.startsWith('https://www.bilibili.com/')) {
-      pageStatus.textContent = '打开B站首页后开始过滤';
+    const isSearchPage = tab?.url?.startsWith('https://search.bilibili.com/');
+    if (!tab?.id || (!isSearchPage && !tab.url?.startsWith('https://www.bilibili.com/'))) {
+      pageStatus.textContent = '打开B站自动屏蔽广告，首页可过滤推荐';
       state.currentRecords = [];
       renderRecords();
       return;
     }
     state.activeTabId = tab.id;
+    const pathname = new URL(tab.url).pathname;
+    if (isSearchPage || (pathname !== '/' && pathname !== '/index.html')) {
+      const ads = await sendTabMessage({ type: 'BTF_GET_AD_STATE' });
+      pageStatus.textContent = ads?.active
+        ? (ads.enabled ? '自动屏蔽页面广告已开启' : '过滤已关闭，原有规则已保留')
+        : '请刷新当前B站页面以启用广告屏蔽';
+      state.currentRecords = [];
+      renderRecords();
+      return;
+    }
     const response = await sendTabMessage({ type: 'BTF_GET_STATE' });
     if (!response?.active) {
       pageStatus.textContent = '请刷新B站首页以启用新版插件';
@@ -532,9 +631,13 @@
     if (record.upUid && state.blockedUps.some((item) => String(item.uid) === String(record.upUid))) {
       return true;
     }
+    // Names stored with a UID only stand in when this record has no UID;
+    // otherwise another UP who later takes the same name would match.
     const exactNames = [
       ...state.blockedUpNames,
-      ...state.blockedUps.map((item) => item.name).filter((name) => name && !/^UID\s+\d+$/i.test(name))
+      ...(record.upUid ? [] : state.blockedUps
+        .map((item) => item.name)
+        .filter((name) => name && !/^UID\s+\d+$/i.test(name)))
     ];
     return exactNames.some((name) => {
       return name.toLocaleLowerCase() === String(record.upName || '').toLocaleLowerCase();
@@ -678,15 +781,15 @@
     if (!text) {
       return null;
     }
-    const linkUid = text.match(/space\.bilibili\.com\/(\d{2,})/i)?.[1];
+    const linkUid = text.match(/space\.bilibili\.com\/(\d+)/i)?.[1];
     if (linkUid) {
       return { type: 'uid', uid: linkUid, name: `UID ${linkUid}` };
     }
-    const namedUid = text.match(/^(.+?)\s*[|｜]\s*(?:UID\s*[:：]?\s*)?(\d{2,})$/i);
+    const namedUid = text.match(/^(.+?)\s*[|｜]\s*(?:UID\s*[:：]?\s*)?(\d+)$/i);
     if (namedUid) {
       return { type: 'uid', uid: namedUid[2], name: namedUid[1].trim() || `UID ${namedUid[2]}` };
     }
-    const directUid = text.match(/^(?:UID\s*[:：]?\s*)?(\d{2,})$/i)?.[1];
+    const directUid = text.match(/^(?:UID\s*[:：]?\s*)?(\d+)$/i)?.[1];
     if (directUid) {
       return { type: 'uid', uid: directUid, name: `UID ${directUid}` };
     }
@@ -1063,9 +1166,6 @@
       if (state.activeTabId && sender.tab?.id && sender.tab.id !== state.activeTabId) {
         return;
       }
-      if (Array.isArray(message.history)) {
-        state.history = message.history;
-      }
       updateCurrentRecords(message.records);
     });
 
@@ -1075,6 +1175,21 @@
         renderEnabledControl();
         if (!state.enabled) updateCurrentRecords([]);
         else loadCurrentPage();
+      }
+      if (areaName === 'local' && (
+        changes[LOCAL_KEYS.blockedUps] || changes[LOCAL_KEYS.blockedUpNames] || changes[LOCAL_KEYS.blockedOrder]
+      )) {
+        if (changes[LOCAL_KEYS.blockedUps]) {
+          state.blockedUps = normalizeBlockedUps(changes[LOCAL_KEYS.blockedUps].newValue);
+        }
+        if (changes[LOCAL_KEYS.blockedUpNames]) {
+          state.blockedUpNames = normalizeList(changes[LOCAL_KEYS.blockedUpNames].newValue);
+        }
+        if (changes[LOCAL_KEYS.blockedOrder]) {
+          state.blockedOrder = normalizeBlockedOrder(changes[LOCAL_KEYS.blockedOrder].newValue);
+        }
+        renderUpList();
+        renderRecords();
       }
       if (areaName !== 'local' || !changes[LOCAL_KEYS.history]) {
         return;

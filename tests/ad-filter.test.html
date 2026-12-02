@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>广告过滤回归测试</title>
+<link rel="stylesheet" href="/ad-filter.css">
+<style>body{font:16px system-ui;margin:30px} .pass{color:green}.fail{color:red}</style>
+<h1>广告过滤回归测试</h1>
+<pre id="results">运行中…</pre>
+<header><div class="bili-video-card" id="header-card"><span class="ad-tag">广告</span></div></header>
+<main id="fixtures">
+  <div class="feed-card" id="home-ad"><div class="bili-feed-card"><div class="bili-video-card"><a href="https://cm.bilibili.com/cm/api/fees/pc/sync/v2">推广封面</a><h3>送你一波积分</h3></div></div></div>
+  <div class="feed-card" id="text-ad"><div class="bili-video-card"><span class="bili-video-card__stats--text">广告</span><h3>AI视频平台</h3></div></div>
+  <div class="feed-card" id="normal"><div class="bili-video-card"><h3>我为什么讨厌广告</h3><span class="bili-video-card__stats--text">100万</span></div></div>
+  <div class="feed-card" id="fake-domain"><a href="https://example.com/?url=cm.bilibili.com">普通视频链接</a></div>
+  <div class="feed-card" id="skeleton"><div class="bili-video-card__skeleton">加载中</div></div>
+</main>
+<aside id="sidebar">
+  <div class="video-card-ad-small" id="side-ad"><div class="video-card-ad-small-inner"><div class="ad-report"><a href="javascript:void(0)"><svg class="ad-icon"></svg>seedance 2.0 限时即免！</a></div></div></div>
+  <div id="slide_ad">侧栏图片广告</div>
+  <div class="ad-report ad-floor-exp right-bottom-banner" id="banner">横幅广告</div>
+  <div class="video-page-card-small" id="recommendation">陈粒《小半》</div>
+</aside>
+<section class="video-list row" id="search-results">
+  <div class="col_3 col_xs_1_5 col_md_2 col_xl_1_7 mb_x40" id="search-ad"><div class="bili-video-card"><a href="https://cm.bilibili.com/cm/api/fees/pc/sync/v2">绝色红颜登场，千抽开启你的乱世阵容</a><svg class="bili-video-card__info--ad-creative"></svg></div></div>
+  <div class="col_3 col_md_2" id="search-badge"><div class="bili-video-card"><h3>仅有图标的推广</h3><svg class="bili-video-card__info--ad-creative"></svg></div></div>
+  <div class="col_3 col_md_2" id="search-normal"><div class="bili-video-card"><h3>广告设计教程</h3></div></div>
+</section>
+<div class="bpx-player-adv-dm-wrap" id="advanced-danmaku">高级弹幕</div>
+<script>
+  const listeners = new Set();
+  const startsDisabled = new URLSearchParams(location.search).has('disabled');
+  window.chrome = {
+    runtime: { id: 'ad-filter-test', onMessage: { addListener() {}, removeListener() {} } },
+    storage: {
+      sync: { get(defaults, callback) { callback({ btfEnabled: !startsDisabled }); } },
+      onChanged: { addListener(fn) { listeners.add(fn); }, removeListener(fn) { listeners.delete(fn); } }
+    }
+  };
+  function toggle(enabled) {
+    listeners.forEach(fn => fn({btfEnabled:{newValue:enabled}}, 'sync'));
+  }
+</script>
+<script src="/ad-filter.js"></script>
+<script>
+(async () => {
+  const results = [];
+  const settle = () => new Promise(resolve => setTimeout(resolve, 150));
+  const $ = id => document.getElementById(id);
+  const hidden = id => getComputedStyle($(id)).display === 'none';
+  const check = (label, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label}`);
+  await settle();
+  if (startsDisabled) {
+    check('已有关闭设置时不隐藏广告', !hidden('home-ad') && !hidden('side-ad'));
+    toggle(true);
+    await settle();
+  }
+  check('首页广告收起最外层网格占位', hidden('home-ad'));
+  check('仅广告徽标也能识别', hidden('text-ad'));
+  check('播放页无跳转地址的推广卡片被隐藏', hidden('side-ad'));
+  check('侧栏图片与横幅被隐藏', hidden('slide_ad') && hidden('banner'));
+  check('保留标题含广告的普通视频', !hidden('normal'));
+  check('严格检查推广域名', !hidden('fake-domain'));
+  check('保留原生加载占位', !hidden('skeleton'));
+  check('保留侧栏及正常推荐', !hidden('sidebar') && !hidden('recommendation'));
+  check('保留顶部弹窗内的卡片', !hidden('header-card'));
+  check('高级弹幕不是广告', !hidden('advanced-danmaku'));
+  check('搜索广告收起整列占位', hidden('search-ad'));
+  check('搜索页SVG广告标记可独立识别', hidden('search-badge'));
+  check('保留搜索列表及普通搜索结果', !hidden('search-results') && !hidden('search-normal'));
+  $('search-results').insertAdjacentHTML('beforeend', '<div class="col_3 col_md_2" id="search-late"><div class="bili-video-card"><svg class="bili-video-card__info--ad-creative"></svg>翻页新增广告</div></div>');
+  await settle();
+  check('搜索翻页新增广告收起占位', hidden('search-late'));
+  $('search-late').innerHTML = '<div class="bili-video-card"><h3>换关键词后的正常结果</h3></div>';
+  await settle();
+  check('搜索结果复用后恢复占位', !hidden('search-late'));
+  $('sidebar').insertAdjacentHTML('beforeend', '<div class="video-card-ad-small" id="late-ad">延迟广告</div>');
+  await settle();
+  check('异步插入的广告被隐藏', hidden('late-ad'));
+  $('normal').insertAdjacentHTML('beforeend', '<span class="ad-tag" id="late-marker">广告</span>');
+  await settle();
+  check('已有卡片延迟添加广告标记', hidden('normal'));
+  $('late-marker').remove();
+  await settle();
+  check('移除标记恢复普通卡片', !hidden('normal'));
+  $('home-ad').innerHTML = '<div class="bili-video-card"><h3>复用为普通视频</h3></div>';
+  $('side-ad').className = 'video-page-card-small';
+  $('side-ad').textContent = '侧栏复用为正常推荐';
+  await settle();
+  check('首页及播放页卡片复用后恢复显示', !hidden('home-ad') && !hidden('side-ad'));
+  toggle(false);
+  await settle();
+  check('总开关关闭立即恢复广告', !hidden('text-ad') && !hidden('banner') && !hidden('late-ad'));
+  check('总开关关闭恢复搜索广告', !hidden('search-ad') && !hidden('search-badge'));
+  $('sidebar').insertAdjacentHTML('beforeend', '<div class="ad-report" id="disabled-ad">关闭时插入</div>');
+  await settle();
+  check('关闭期间新广告正常显示', !hidden('disabled-ad'));
+  toggle(true);
+  await settle();
+  check('重新开启处理已有和新增广告', hidden('disabled-ad') && hidden('text-ad'));
+  history.pushState({}, '', '/video/BVtest');
+  $('sidebar').insertAdjacentHTML('beforeend', '<div class="video-card-ad-small" id="spa-ad">切换视频后广告</div>');
+  await settle();
+  check('站内切换后继续屏蔽', hidden('spa-ad'));
+  $('spa-ad').remove();
+  await settle();
+  check('删除广告节点后不影响推荐内容', !hidden('recommendation'));
+  const failed = results.filter(line => line.startsWith('FAIL')).length;
+  $('results').textContent = `${results.length} checks, ${failed} failures\n${results.join('\n')}`;
+  $('results').className = failed ? 'fail' : 'pass';
+})().catch(error => { document.getElementById('results').textContent = `FAIL ${error.stack}`; });
+</script>

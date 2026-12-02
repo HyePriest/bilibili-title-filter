@@ -20,7 +20,7 @@
     const merged = new Map();
     value.forEach((item) => {
       const uid = String(item?.uid || '').trim();
-      if (!/^\d{2,}$/.test(uid)) {
+      if (!/^\d+$/.test(uid)) {
         return;
       }
       const existing = merged.get(uid) || {};
@@ -86,6 +86,75 @@
       blockedUps: [...blockedUps.values()],
       blockedOrder: normalizeList([...b.blockedOrder, ...a.blockedOrder])
     };
+  }
+
+  // Three-way set merge against the snapshot taken at the last successful sync.
+  // An item survives when both sides still have it, or when one side added it
+  // after the snapshot. A deletion on either side therefore propagates instead
+  // of being resurrected by a plain union.
+  function mergeKeyed(baseItems, localItems, remoteItems, keyOf, combine = (a) => a) {
+    const baseKeys = new Set(baseItems.map(keyOf));
+    const localMap = new Map(localItems.map((item) => [keyOf(item), item]));
+    const remoteMap = new Map(remoteItems.map((item) => [keyOf(item), item]));
+    const result = [];
+    localMap.forEach((item, key) => {
+      if (remoteMap.has(key)) {
+        result.push(combine(item, remoteMap.get(key)));
+      } else if (!baseKeys.has(key)) {
+        result.push(item);
+      }
+    });
+    remoteMap.forEach((item, key) => {
+      if (!localMap.has(key) && !baseKeys.has(key)) {
+        result.push(item);
+      }
+    });
+    return result;
+  }
+
+  function threeWayMerge(baseValue, localValue, remoteValue) {
+    const base = normalizeSettings(baseValue);
+    const local = normalizeSettings(localValue);
+    const remote = normalizeSettings(remoteValue);
+    const same = (item) => item;
+    const lists = {};
+    ['titleKeywords', 'upKeywords', 'categoryKeywords', 'tagKeywords', 'specialTypes', 'blockedUpNames']
+      .forEach((key) => {
+        lists[key] = mergeKeyed(base[key], local[key], remote[key], same);
+      });
+    const blockedUps = mergeKeyed(
+      base.blockedUps,
+      local.blockedUps,
+      remote.blockedUps,
+      (item) => item.uid,
+      (mine, theirs) => ({
+        ...theirs,
+        ...mine,
+        name: mine.name || theirs.name,
+        source: mine.source === 'official' || theirs.source === 'official' ? 'official' : 'manual'
+      })
+    );
+    const present = new Set([
+      ...blockedUps.map((item) => `uid:${item.uid}`),
+      ...lists.blockedUpNames.map((name) => `name:${name.toLocaleLowerCase()}`)
+    ]);
+    const blockedOrder = normalizeList([...local.blockedOrder, ...remote.blockedOrder])
+      .filter((key) => present.has(key));
+    return normalizeSettings({ ...lists, blockedUps, blockedOrder });
+  }
+
+  // Use the three-way merge only when the stored snapshot really describes the
+  // file we are merging with; otherwise fall back to the safe union.
+  function mergeForSync(meta, localSettings, remoteEnvelope) {
+    const baseUsable = Boolean(
+      meta?.base
+      && meta.lastRevision !== null
+      && meta.lastRevision !== undefined
+      && Number(remoteEnvelope?.revision) > 0
+    );
+    return baseUsable
+      ? threeWayMerge(meta.base, localSettings, remoteEnvelope.settings)
+      : mergeSettings(remoteEnvelope?.settings, localSettings);
   }
 
   function emptyEnvelope() {
@@ -228,6 +297,8 @@
     VERSION,
     normalizeSettings,
     mergeSettings,
+    threeWayMerge,
+    mergeForSync,
     normalizeEnvelope,
     getStoredDirectory,
     clearStoredDirectory,

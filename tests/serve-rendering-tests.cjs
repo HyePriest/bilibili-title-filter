@@ -6,6 +6,9 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const source = process.argv[2] ? path.resolve(process.argv[2]) : root;
 const routes = new Map([
+  ['/ad-filter.test.html', [path.join(__dirname, 'ad-filter.test.html'), 'text/html']],
+  ['/ad-filter.js', [path.join(source, 'ad-filter.js'), 'text/javascript']],
+  ['/ad-filter.css', [path.join(source, 'ad-filter.css'), 'text/css']],
   ['/', [path.join(__dirname, 'rendering.test.html'), 'text/html']],
   ['/index.html', [path.join(__dirname, 'feed-loading.test.html'), 'text/html']],
   ['/content.js', [path.join(source, 'content.js'), 'text/javascript']],

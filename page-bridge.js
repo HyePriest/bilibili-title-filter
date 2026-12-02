@@ -118,7 +118,13 @@
   }
 
   document.addEventListener(REQUEST_EVENT, (event) => {
-    const card = event.target?.closest?.('.feed-card, .bili-feed-card, .bili-video-card');
+    // The content script dispatches on the exact card that carries the request
+    // id (it may be an outer .floor-single-card / .floor-card wrapper), so use
+    // the event target itself before looking upward.
+    const target = event.target;
+    const card = target?.dataset?.btfNativeDislikeRequestId
+      ? target
+      : target?.closest?.('.feed-card, .bili-feed-card, .floor-single-card, .floor-card, .bili-video-card');
     const requestId = String(card?.dataset.btfNativeDislikeRequestId || '');
     if (!card || !requestId || activeCards.has(card)) {
       return;
