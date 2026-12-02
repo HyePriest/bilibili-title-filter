@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>共享文件设置 · B站首页过滤</title>
+    <title>共享文件设置 · B站净化助手</title>
     <link rel="stylesheet" href="options.css">
   </head>
   <body>
@@ -11,7 +11,7 @@
       <header class="settings-header">
         <div class="brand-mark">B</div>
         <div>
-          <p class="eyebrow">B站首页过滤</p>
+          <p class="eyebrow">B站净化助手</p>
           <h1>共享文件设置</h1>
           <p>让 Chrome 与 Edge 通过同一个本地文件合并过滤规则和屏蔽名单。</p>
         </div>
@@ -51,13 +51,14 @@
 
       <section class="settings-card data-card">
         <h2>共享范围</h2>
-        <p>共享标题、UP关键词、分区、标签、特殊类型和屏蔽名单，并在两边取并集。</p>
-        <p>屏蔽记录、质量缓存和近期推荐次数仍分别保存在两个浏览器中。</p>
+        <p>共享标题、UP关键词、分区、标签、特殊类型、UP屏蔽名单和屏蔽视频；以上次同步为基准做三方合并，一边删除的项目不会被另一边带回。</p>
+        <p>去广告开关、时长与播放量、生效范围、屏蔽记录、质量缓存和近期推荐次数仍分别保存在各浏览器中。</p>
       </section>
     </main>
 
-    <script src="special-types.js"></script>
-    <script src="shared-state.js"></script>
+    <script src="../shared/special-types.js"></script>
+    <script src="../shared/config.js"></script>
+    <script src="../shared/shared-state.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

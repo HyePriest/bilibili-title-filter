@@ -1,0 +1,125 @@
+/*
+ * Each block is scoped by an <html data-btf-ad-*> attribute that ad-filter.js
+ * sets for enabled categories, so dedicated slots are hidden on first paint
+ * and restored immediately when a category or the master switch is turned off.
+ */
+
+/* 信息流与搜索广告：JS 识别的广告卡片与固定广告楼层 */
+html[data-btf-ad-feed="true"] :is(
+  [data-btf-ad-hidden="true"],
+  .adblock-tips,
+  .eva-banner,
+  .gg-floor-module,
+  .ad-floor-cover,
+  .search-page .brand-ad-list,
+  .search-page [class*="brand-ad"],
+  .activity-game-list
+) {
+  display: none !important;
+}
+
+/* 首页大图轮播 */
+html[data-btf-ad-carousel="true"] .recommended-swipe {
+  display: none !important;
+}
+
+/*
+ * The hero carousel occupies the top-left 2x2 cells of the homepage grid and
+ * Bilibili's CSS assumes it is there (extra margin-top by nth-of-type, a few
+ * cards hidden for lack of room). Reset those rules once it is hidden.
+ */
+html[data-btf-ad-carousel="true"] .container:has(> .recommended-swipe) > * {
+  margin-top: 0 !important;
+}
+
+html[data-btf-ad-carousel="true"] .container:has(> .recommended-swipe) > .feed-card:not([data-btf-hidden-slot="true"]):not([data-btf-ad-hidden="true"]) {
+  display: block !important;
+}
+
+/* Reserve the scrollbar from first paint so rows do not shrink once the feed loads. */
+html:has(.bili-feed4, .recommended-container_floor-aside) {
+  scrollbar-gutter: stable;
+}
+
+/* 播放页侧栏与横幅 */
+html[data-btf-ad-sidebar="true"] :is(
+  .video-card-ad-small,
+  .video-card-ad,
+  .ad-report,
+  #slide_ad,
+  .slide-ad-exp,
+  .ad-floor-exp,
+  .strip-ad,
+  #right-bottom-banner,
+  .right-bottom-banner,
+  #bannerAd,
+  .banner-ad,
+  .video-page-game-card-small,
+  .video-page-special-card-small,
+  .video-page-operator-card-small,
+  .pop-live-small-mode,
+  .activity-m-v1,
+  .video-card-ad-small-inner
+) {
+  display: none !important;
+}
+
+/* 播放器内推广浮层（商品卡、链接 / 投票类商业弹幕、暂停广告） */
+html[data-btf-ad-player="true"] :is(
+  .bpx-player-cmd-dm-wrap,
+  .bili-cmd-shrink,
+  .bpx-player-video-area [class*="pause-ad"],
+  .bpx-player-video-area [class*="pausead"]
+) {
+  display: none !important;
+}
+
+/* 评论区：旧版评论的搜索蓝链显示为普通文字，隐藏活动公告。新版评论由页面钩子清理。 */
+html[data-btf-ad-comment="true"] :is(.reply-notice, .comment-container .notice-wrapper) {
+  display: none !important;
+}
+
+html[data-btf-ad-comment="true"] .jump-link.search-word {
+  color: inherit !important;
+  pointer-events: none !important;
+}
+
+html[data-btf-ad-comment="true"] :is(.jump-link.search-word .icon, .icon.search-word, i.search-word) {
+  display: none !important;
+}
+
+/* 动态页商品广告 */
+html[data-btf-ad-dynamic="true"] :is(
+  .bili-dyn-ads,
+  .bili-dyn-card-goods,
+  .dyn-goods,
+  .bili-dyn-item__ads
+) {
+  display: none !important;
+}
+
+/* 顶栏推广入口（默认关闭） */
+html[data-btf-ad-header="true"] .bili-header .left-entry > li:is(
+  :has(> a[href*="game.bilibili.com"]),
+  :has(> * > a[href*="game.bilibili.com"]),
+  :has(> a[href*="mall.bilibili.com"]),
+  :has(> * > a[href*="mall.bilibili.com"]),
+  :has(> a[href*="show.bilibili.com"]),
+  :has(> * > a[href*="show.bilibili.com"]),
+  :has(> a[href*="manga.bilibili.com"]),
+  :has(> * > a[href*="manga.bilibili.com"]),
+  :has(> a[href*="/match/"]),
+  :has(> * > a[href*="/match/"]),
+  :has(> a[href*="app.bilibili.com"]),
+  :has(> * > a[href*="app.bilibili.com"]),
+  :has(.download-entry),
+  :has(.download-client-trigger)
+),
+html[data-btf-ad-header="true"] .bili-header :is(.loc-entry, .loc-moveclip, .download-entry, .download-client-trigger) {
+  display: none !important;
+}
+
+/* 搜索框热搜（默认关闭） */
+html[data-btf-ad-hot-search="true"] .bili-header :is(.trending, .search-panel .trending) {
+  display: none !important;
+}

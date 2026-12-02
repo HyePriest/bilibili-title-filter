@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>B站净化助手</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand-mark" aria-hidden="true">B</div>
+      <div class="brand-text">
+        <h1>B站净化助手</h1>
+        <p id="page-status">正在读取当前页面……</p>
+      </div>
+      <label class="master-toggle" title="总开关：关闭后恢复所有广告和视频，规则保留">
+        <span id="filter-enabled-label">已开启</span>
+        <span class="switch">
+          <input id="filter-enabled" type="checkbox" aria-label="总开关">
+          <span></span>
+        </span>
+      </label>
+    </header>
+
+    <nav class="tabs" aria-label="功能切换">
+      <button class="tab active" data-tab="overview" type="button">概览</button>
+      <button class="tab" data-tab="rules" type="button">规则</button>
+      <button class="tab" data-tab="lists" type="button">名单</button>
+      <button class="tab" data-tab="records" type="button">记录</button>
+      <button class="tab" data-tab="subtitle" type="button">字幕</button>
+    </nav>
+
+    <main>
+      <!-- 概览 -->
+      <section id="panel-overview" class="panel active">
+        <article class="setting-card page-card">
+          <div class="stat-grid">
+            <div class="stat">
+              <strong id="stat-hidden">—</strong>
+              <span>本页隐藏视频</span>
+            </div>
+            <div class="stat">
+              <strong id="stat-ads">—</strong>
+              <span>本页拦截广告</span>
+            </div>
+            <div class="stat">
+              <strong id="stat-blocked">0</strong>
+              <span>屏蔽名单</span>
+            </div>
+          </div>
+          <p id="page-detail" class="muted small">打开 B 站页面后显示统计。</p>
+        </article>
+
+        <article class="setting-card">
+          <div class="card-heading">
+            <div>
+              <h2>去广告</h2>
+              <p>全站生效，按类别单独开关；页面会立即更新</p>
+            </div>
+            <label class="switch" title="启用去广告">
+              <input id="ads-enabled" type="checkbox" aria-label="启用去广告">
+              <span></span>
+            </label>
+          </div>
+          <div id="ad-options" class="option-list"></div>
+        </article>
+
+        <article class="setting-card tips-card">
+          <h2>首页小技巧</h2>
+          <p>鼠标移到首页视频封面上，左上角会出现 <b>屏蔽视频</b> 和 <b>拉黑UP</b>：同时提交 B 站原生“内容不感兴趣”，推荐会越用越干净。</p>
+        </article>
+      </section>
+
+      <!-- 规则 -->
+      <section id="panel-rules" class="panel">
+        <article class="setting-card">
+          <div class="card-heading">
+            <div>
+              <h2>标题关键词</h2>
+              <p>标题包含任一关键词时隐藏；支持 <code>/正则/</code></p>
+            </div>
+            <span id="title-keyword-count" class="count-pill">0</span>
+          </div>
+          <div id="title-editor" class="tag-editor tag-editor-blue">
+            <div class="tag-list"></div>
+            <input type="text" placeholder="输入后按回车，例如：大型纪录片" autocomplete="off">
+          </div>
+        </article>
+
+        <article class="setting-card">
+          <div class="card-heading">
+            <div>
+              <h2>UP名称关键词</h2>
+              <p>UP 名称包含任一关键词时隐藏其视频</p>
+            </div>
+            <span id="up-keyword-count" class="count-pill">0</span>
+          </div>
+          <div id="up-editor" class="tag-editor tag-editor-orange">
+            <div class="tag-list"></div>
+            <input type="text" placeholder="输入后按回车，例如：纪录片" autocomplete="off">
+          </div>
+        </article>
+
+        <article class="setting-card">
+          <div class="card-heading">
+            <div>
+              <h2>时长与播放量</h2>
+              <p>过滤短视频、超长视频和播放量过低的视频；0 表示不限制</p>
+            </div>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span>最短时长（秒）</span>
+              <input id="min-duration" type="number" min="0" step="10" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span>最长时长（分钟）</span>
+              <input id="max-duration" type="number" min="0" step="10" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span>最低播放量</span>
+              <input id="min-views" type="number" min="0" step="1000" inputmode="numeric">
+            </label>
+          </div>
+          <div class="chip-row" role="group" aria-label="常用设置">
+            <button type="button" data-preset-duration="60">屏蔽1分钟内短视频</button>
+            <button type="button" data-preset-views="1000">播放量低于1000</button>
+            <button type="button" data-preset-clear>全部不限</button>
+          </div>
+        </article>
+
+        <article class="setting-card quality-card">
+          <div class="card-heading">
+            <div>
+              <h2>推荐质量过滤（首页）</h2>
+              <p>读取公开数据评分，低于阈值时隐藏</p>
+            </div>
+            <label class="switch" title="启用推荐质量过滤">
+              <input id="quality-enabled" type="checkbox">
+              <span></span>
+            </label>
+          </div>
+          <div class="quality-modes" role="group" aria-label="过滤强度">
+            <button type="button" data-quality-mode="loose">宽松</button>
+            <button type="button" data-quality-mode="standard">标准</button>
+            <button type="button" data-quality-mode="strict">严格</button>
+          </div>
+          <p id="quality-description" class="quality-description"></p>
+        </article>
+
+        <article class="setting-card">
+          <div class="card-heading compact-heading">
+            <div>
+              <h2>分区与标签（首页）</h2>
+              <p>命中后隐藏；标签读取可能稍有延迟</p>
+            </div>
+          </div>
+          <div class="sub-editor-heading">
+            <span>分区关键词</span>
+            <span id="category-keyword-count" class="count-pill">0</span>
+          </div>
+          <div id="category-editor" class="tag-editor tag-editor-purple compact-editor">
+            <div class="tag-list"></div>
+            <input type="text" placeholder="例如：娱乐、鬼畜" autocomplete="off">
+          </div>
+          <div class="sub-editor-heading second">
+            <span>标签关键词</span>
+            <span id="tag-keyword-count" class="count-pill">0</span>
+          </div>
+          <div id="tag-editor" class="tag-editor tag-editor-green compact-editor">
+            <div class="tag-list"></div>
+            <input type="text" placeholder="例如：营销号、短剧" autocomplete="off">
+          </div>
+        </article>
+
+        <article class="setting-card">
+          <div class="card-heading">
+            <div>
+              <h2>特殊推荐类型（首页）</h2>
+              <p>隐藏课堂、直播、番剧、综艺等非普通视频卡片</p>
+            </div>
+            <span id="special-type-count" class="count-pill">0</span>
+          </div>
+          <div id="special-type-editor" class="tag-editor tag-editor-yellow compact-editor">
+            <div class="tag-list"></div>
+            <input type="text" placeholder="例如：课堂、直播、综艺" autocomplete="off">
+          </div>
+        </article>
+
+        <article class="setting-card">
+          <div class="card-heading">
+            <div>
+              <h2>生效范围</h2>
+              <p>首页始终生效；名单、关键词、时长和播放量还可用于：</p>
+            </div>
+          </div>
+          <div class="option-list" id="scope-options">
+            <label class="option-row"><span><b>播放页右侧推荐</b></span><span class="switch small"><input type="checkbox" data-scope="video"><span></span></span></label>
+            <label class="option-row"><span><b>搜索结果</b></span><span class="switch small"><input type="checkbox" data-scope="search"><span></span></span></label>
+            <label class="option-row"><span><b>热门与排行榜</b></span><span class="switch small"><input type="checkbox" data-scope="popular"><span></span></span></label>
+          </div>
+        </article>
+
+        <article class="setting-card shared-state-card">
+          <div class="card-heading">
+            <div>
+              <h2>共享状态文件</h2>
+              <p>Chrome 和 Edge 通过同一个本地文件同步规则和名单</p>
+            </div>
+            <span id="shared-state-indicator" class="shared-state-indicator">未连接</span>
+          </div>
+          <p id="shared-state-detail" class="shared-state-detail">请在独立设置页中选择文件夹并完成长期授权。</p>
+          <div class="shared-state-actions">
+            <button id="open-shared-settings" class="primary-button" type="button">共享文件设置</button>
+            <button id="refresh-shared-state" class="outline-button" type="button" disabled>立即更新</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- 名单 -->
+      <section id="panel-lists" class="panel">
+        <div class="segmented wide" role="tablist">
+          <button class="segment active" data-list-mode="ups" type="button">UP主 <span id="block-count" class="count-pill">0</span></button>
+          <button class="segment" data-list-mode="videos" type="button">视频 <span id="video-count" class="count-pill">0</span></button>
+        </div>
+
+        <article id="list-ups" class="setting-card blocklist-card">
+          <div class="block-entry">
+            <input id="block-input" type="text" placeholder="UP名称、UID或个人空间链接" autocomplete="off">
+            <button id="add-block" class="primary-button compact" type="button">添加</button>
+          </div>
+          <p class="block-entry-hint">名称精确匹配；UID 在 UP 改名后仍然有效。也支持“名称 | UID”，可多行粘贴。</p>
+          <div class="import-row">
+            <button id="import-blacklist" class="outline-button" type="button">同步B站拉黑名单</button>
+            <span id="import-status"></span>
+          </div>
+          <input id="up-search" class="search-input" type="search" placeholder="搜索名称或UID" autocomplete="off">
+          <div id="up-list" class="up-list"></div>
+        </article>
+
+        <article id="list-videos" class="setting-card blocklist-card" hidden>
+          <div class="block-entry">
+            <input id="video-input" type="text" placeholder="BV号或视频链接" autocomplete="off">
+            <button id="add-video" class="primary-button compact" type="button">添加</button>
+          </div>
+          <p class="block-entry-hint">被屏蔽的视频在首页、播放页推荐和搜索结果中都不再出现。</p>
+          <input id="video-search" class="search-input" type="search" placeholder="搜索标题、UP或BV号" autocomplete="off">
+          <div id="video-list" class="up-list"></div>
+        </article>
+      </section>
+
+      <!-- 记录 -->
+      <section id="panel-records" class="panel">
+        <div class="record-toolbar">
+          <div class="segmented">
+            <button class="segment active" data-record-mode="current" type="button">当前页面</button>
+            <button class="segment" data-record-mode="history" type="button">最近100条</button>
+          </div>
+          <button id="clear-history" class="text-button small" type="button">清空记录</button>
+        </div>
+        <div id="record-list" class="record-list"></div>
+      </section>
+
+      <!-- 字幕 -->
+      <section id="panel-subtitle" class="panel">
+        <article class="setting-card video-card">
+          <p class="muted small">当前视频</p>
+          <p id="sub-video-title" class="video-title">等待读取当前标签页…</p>
+          <p id="sub-video-id" class="muted small"></p>
+        </article>
+        <button id="sub-read" class="primary-button block" type="button">读取当前视频字幕</button>
+        <p id="sub-status" class="sub-status" aria-live="polite">在 B 站视频页打开插件即可提取已有字幕（含“中文 AI”）。</p>
+        <article id="sub-result" class="setting-card" hidden>
+          <label class="field">
+            <span>字幕轨道</span>
+            <select id="sub-track"></select>
+          </label>
+          <div class="sub-toolbar">
+            <div class="metrics"><span id="sub-cue-count">—</span><span id="sub-char-count">—</span></div>
+            <select id="sub-format" aria-label="文案格式">
+              <option value="article">连续文案</option>
+              <option value="lines">逐句排列</option>
+              <option value="timestamp">带时间标记</option>
+            </select>
+          </div>
+          <textarea id="sub-preview" spellcheck="false" placeholder="字幕将在这里显示，可直接编辑后再导出。"></textarea>
+          <div class="sub-actions">
+            <button id="sub-copy" class="primary-button" type="button">复制文本</button>
+            <button id="sub-txt" class="outline-button" type="button">TXT</button>
+            <button id="sub-md" class="outline-button" type="button">Markdown</button>
+            <button id="sub-srt" class="outline-button" type="button">SRT</button>
+            <button id="sub-vtt" class="outline-button" type="button">VTT</button>
+          </div>
+        </article>
+        <details class="setting-card help-card">
+          <summary>提取不到字幕？</summary>
+          <p>确认已登录 B 站，播放器里能选择并显示“中文 AI”或人工字幕；刷新视频、播放约 5 秒后重试。</p>
+          <p>依次尝试：带 WBI 签名的播放器接口 → 新版字幕接口 → 播放器已加载的字幕文件（仅接受与当前 aid/cid 匹配的地址）。不会进行语音识别，也不会上传字幕。</p>
+          <p>复制、TXT、Markdown 使用预览框中修改后的文字；SRT、VTT 使用原始时间轴。</p>
+        </details>
+      </section>
+    </main>
+
+    <footer id="save-status" aria-live="polite"></footer>
+    <script src="../shared/special-types.js"></script>
+    <script src="../shared/config.js"></script>
+    <script src="../shared/matcher.js"></script>
+    <script src="../shared/shared-state.js"></script>
+    <script src="../shared/record-groups.js"></script>
+    <script src="../shared/subtitle-core.js"></script>
+    <script src="tag-editor.js"></script>
+    <script src="subtitle-panel.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
