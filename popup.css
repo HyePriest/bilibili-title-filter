@@ -251,6 +251,8 @@ main {
 }
 
 .tag span {
+  user-select: text;
+  cursor: text;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -271,6 +273,11 @@ main {
 .tag button:hover {
   background: rgb(0 0 0 / 8%);
 }
+
+.keyword-actions { display: flex; gap: 8px; margin-top: 6px; }
+.keyword-actions button { padding: 4px 8px; font-size: 12px; }
+.keyword-actions button:disabled { opacity: .45; cursor: default; }
+.keyword-copy { width: 100%; min-height: 80px; margin-top: 6px; resize: vertical; font-size: 12px; }
 
 .tag-editor input {
   width: 100%;

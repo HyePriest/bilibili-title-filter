@@ -76,9 +76,9 @@
 
     const seenCount = number(context.seenCount);
     if (seenCount >= 3) {
-      adjust(-22, `最近已推荐${seenCount}次`);
+      adjust(-22, `近3天已推荐${seenCount}次`);
     } else if (seenCount === 2) {
-      adjust(-10, '最近已推荐2次');
+      adjust(-10, '近3天已推荐2次');
     }
 
     score = Math.max(0, Math.min(100, Math.round(score)));

@@ -103,15 +103,15 @@
     });
     const meta = data[LOCAL_KEYS.sharedMeta];
     return meta && typeof meta === 'object'
-      ? { lastRevision: meta.lastRevision ?? null, dirty: meta.dirty === true }
-      : { lastRevision: null, dirty: false };
+      ? { lastRevision: meta.lastRevision ?? null, dirty: meta.dirty === true, base: meta.base || null }
+      : { lastRevision: null, dirty: false, base: null };
   }
 
   function setSharedMeta(meta) {
     return storageSet('local', { [LOCAL_KEYS.sharedMeta]: meta });
   }
 
-  async function mergeSharedState(forceUnion = false) {
+  async function mergeSharedState(forceMerge = false) {
     if (!directoryHandle) {
       return;
     }
@@ -121,15 +121,15 @@
     const meta = await getSharedMeta();
     let next = local;
     let envelope = remote;
-    if (forceUnion || meta.lastRevision === null || meta.dirty || remote.revision === 0) {
-      next = BTFSharedState.mergeSettings(remote.settings, local);
+    if (forceMerge || meta.lastRevision === null || meta.dirty || remote.revision === 0) {
+      next = BTFSharedState.mergeForSync(meta, local, remote);
       envelope = await BTFSharedState.write(directoryHandle, next, remote.revision);
       await applySettings(next);
     } else if (remote.revision !== meta.lastRevision) {
       next = remote.settings;
       await applySettings(next);
     }
-    await setSharedMeta({ lastRevision: envelope.revision, dirty: false });
+    await setSharedMeta({ lastRevision: envelope.revision, dirty: false, base: envelope.settings });
     renderConnected();
     setActionStatus(`合并完成：${next.blockedUpNames.length + next.blockedUps.length} 条屏蔽名单记录`);
   }
@@ -169,7 +169,7 @@
     permissionState.className = 'status-badge connected';
     permissionHelp.textContent = justPicked
       ? '当前连接已经完成。若下次打开又显示需要授权，请点击“授予长期权限”并选择“每次访问时允许”。'
-      : '读写权限有效，插件会对两个浏览器的规则和屏蔽名单取并集。';
+      : '读写权限有效，两个浏览器的新增和删除都会合并到共享文件。';
     permissionHelp.className = 'permission-help';
     authorizeButton.hidden = true;
     chooseButton.textContent = '更换文件夹';
@@ -183,7 +183,7 @@
       await setSharedMeta({ lastRevision: null, dirty: true });
       await mergeSharedState(true);
       renderConnected(true);
-      setActionStatus('文件夹已连接，现有规则已经取并集');
+      setActionStatus('文件夹已连接，现有规则已经取并集（首次连接不删除任何项）');
     } catch (error) {
       if (error?.name !== 'AbortError') {
         setActionStatus(`连接失败：${error.message}`, true);
@@ -198,7 +198,7 @@
         throw new Error('没有获得文件夹读写权限');
       }
       await mergeSharedState(true);
-      setActionStatus('长期授权已确认，规则已经取并集');
+      setActionStatus('长期授权已确认，规则已经合并');
     } catch (error) {
       if (error?.name !== 'AbortError') {
         renderNeedsPermission();

@@ -41,7 +41,14 @@
   const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
   const ERROR_CACHE_AGE = 10 * 60 * 1000;
   const SEEN_LIMIT = 1000;
-  const MAX_QUALITY_FETCHES = 4;
+  // Only appearances in this window count as "recently recommended", and
+  // reloads within SEEN_GAP of the last counted appearance are not recounted.
+  const SEEN_WINDOW = 3 * 24 * 60 * 60 * 1000;
+  const SEEN_GAP = 30 * 60 * 1000;
+  const MAX_QUALITY_FETCHES = 2;
+  const MIN_FETCH_INTERVAL = 300;
+  const RATE_LIMIT_BACKOFF = 5 * 60 * 1000;
+  const RATE_LIMIT_CODES = new Set([-352, -412, -799]);
   const FILTER_SCOPE_SELECTOR = 'main';
   const NATIVE_DISLIKE_REQUEST_EVENT = 'btf-native-dislike-request';
   const NATIVE_DISLIKE_RESPONSE_EVENT = 'btf-native-dislike-response';
@@ -111,7 +118,7 @@
     blockedUps: []
   };
   let currentRecords = [];
-  let history = [];
+  let pendingHistory = [];
   let scheduled = false;
   let filterFrame = 0;
   let fullScanRequested = true;
@@ -122,6 +129,9 @@
   let qualityCache = {};
   let seenVideos = {};
   let activeQualityFetches = 0;
+  let pumpTimer = 0;
+  let lastFetchStart = 0;
+  let rateLimitedUntil = 0;
   let pageObserver = null;
   let feedLoader = null;
   let disposed = false;
@@ -162,6 +172,8 @@
     clearTimeout(historySaveTimer);
     clearTimeout(cacheSaveTimer);
     clearTimeout(seenSaveTimer);
+    clearTimeout(pumpTimer);
+    pumpTimer = 0;
     pageObserver?.disconnect();
     qualityQueue.length = 0;
     pendingQuality.clear();
@@ -291,7 +303,7 @@
   }
 
   function normalized(value) {
-    return String(value || '').trim().toLocaleLowerCase();
+    return String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
   }
 
   function compileKeywords(values) {
@@ -610,7 +622,7 @@
       timer = setTimeout(() => {
         cleanup();
         reject(new Error('B 站原生“不感兴趣”操作超时'));
-      }, 2500);
+      }, 4000);
       card.dispatchEvent(new Event(NATIVE_DISLIKE_REQUEST_EVENT, { bubbles: true }));
     });
     submittedNoInterest.add(targetKey);
@@ -851,11 +863,22 @@
       return;
     }
     clearTimeout(cacheSaveTimer);
-    cacheSaveTimer = setTimeout(() => {
+    cacheSaveTimer = setTimeout(async () => {
       if (!hasValidExtensionContext()) {
         return;
       }
-      const entries = Object.entries(qualityCache)
+      // Merge with entries other home-page tabs saved, newest fetch wins.
+      const data = await storageGet('local', { [LOCAL_KEYS.qualityCache]: {} });
+      const stored = data[LOCAL_KEYS.qualityCache] && typeof data[LOCAL_KEYS.qualityCache] === 'object'
+        ? data[LOCAL_KEYS.qualityCache]
+        : {};
+      const merged = { ...stored };
+      Object.entries(qualityCache).forEach(([bvid, entry]) => {
+        if (Number(entry?.fetchedAt || 0) >= Number(merged[bvid]?.fetchedAt || 0)) {
+          merged[bvid] = entry;
+        }
+      });
+      const entries = Object.entries(merged)
         .sort((a, b) => Number(b[1]?.fetchedAt || 0) - Number(a[1]?.fetchedAt || 0))
         .slice(0, CACHE_LIMIT);
       qualityCache = Object.fromEntries(entries);
@@ -868,10 +891,27 @@
       return;
     }
     clearTimeout(seenSaveTimer);
-    seenSaveTimer = setTimeout(() => {
+    seenSaveTimer = setTimeout(async () => {
       if (!hasValidExtensionContext()) {
         return;
       }
+      const data = await storageGet('local', { [LOCAL_KEYS.seenVideos]: {} });
+      const stored = data[LOCAL_KEYS.seenVideos] && typeof data[LOCAL_KEYS.seenVideos] === 'object'
+        ? data[LOCAL_KEYS.seenVideos]
+        : {};
+      const now = Date.now();
+      const merged = { ...stored };
+      Object.entries(seenVideos).forEach(([bvid, entry]) => {
+        const times = [...new Set([
+          ...recentSeenTimes(stored[bvid], now),
+          ...recentSeenTimes(entry, now)
+        ])].sort((a, b) => a - b).slice(-10);
+        merged[bvid] = {
+          times,
+          lastSeen: Math.max(Number(entry?.lastSeen || 0), Number(stored[bvid]?.lastSeen || 0))
+        };
+      });
+      seenVideos = merged;
       const entries = Object.entries(seenVideos)
         .sort((a, b) => Number(b[1]?.lastSeen || 0) - Number(a[1]?.lastSeen || 0))
         .slice(0, SEEN_LIMIT);
@@ -880,18 +920,34 @@
     }, 600);
   }
 
+  function recentSeenTimes(entry, now = Date.now()) {
+    // Older versions stored { count, lastSeen }; keep only the timestamp.
+    const times = Array.isArray(entry?.times)
+      ? entry.times
+      : (entry?.lastSeen ? [entry.lastSeen] : []);
+    return times
+      .map(Number)
+      .filter((time) => Number.isFinite(time) && now - time < SEEN_WINDOW)
+      .sort((a, b) => a - b)
+      .slice(-10);
+  }
+
   function markSeen(bvid) {
-    if (!bvid || sessionSeen.has(bvid)) {
-      return Number(seenVideos[bvid]?.count || 0);
+    if (!bvid) {
+      return 0;
     }
-    sessionSeen.add(bvid);
-    const previous = seenVideos[bvid] || {};
-    seenVideos[bvid] = {
-      count: Number(previous.count || 0) + 1,
-      lastSeen: Date.now()
-    };
-    queueSeenSave();
-    return seenVideos[bvid].count;
+    const now = Date.now();
+    const times = recentSeenTimes(seenVideos[bvid], now);
+    if (!sessionSeen.has(bvid)) {
+      sessionSeen.add(bvid);
+      const last = times[times.length - 1];
+      if (!last || now - last >= SEEN_GAP) {
+        times.push(now);
+      }
+      seenVideos[bvid] = { times, lastSeen: now };
+      queueSeenSave();
+    }
+    return times.length;
   }
 
   function getCachedQuality(bvid) {
@@ -910,11 +966,15 @@
   async function fetchJson(url) {
     const response = await fetch(url, { credentials: 'include' });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      const error = new Error(`HTTP ${response.status}`);
+      error.rateLimited = response.status === 412 || response.status === 429;
+      throw error;
     }
     const result = await response.json();
     if (result.code !== 0) {
-      throw new Error(result.message || `API ${result.code}`);
+      const error = new Error(result.message || `API ${result.code}`);
+      error.rateLimited = RATE_LIMIT_CODES.has(Number(result.code));
+      throw error;
     }
     return result.data;
   }
@@ -942,23 +1002,33 @@
         };
       }
 
-      if (settings.enabled && settings.tagKeywords.length && !detail.tagsFetched) {
+      if (settings.enabled && settings.tagKeywords.length && !detail.tagsFetched && !recentTagError(detail)) {
         try {
           const tags = await fetchJson(`https://api.bilibili.com/x/tag/archive/tags?bvid=${encodeURIComponent(bvid)}`);
           detail.tags = Array.isArray(tags)
             ? tags.map((item) => String(item?.tag_name || '')).filter(Boolean)
             : [];
-        } catch (error) {
-          detail.tags = [];
-          detail.tagError = String(error?.message || error);
-        } finally {
           detail.tagsFetched = true;
+          delete detail.tagError;
+          delete detail.tagErrorAt;
+        } catch (error) {
+          // Retry later instead of caching "no tags" for a week.
+          if (error?.rateLimited) {
+            rateLimitedUntil = Date.now() + RATE_LIMIT_BACKOFF;
+          }
+          detail.tags = [];
+          detail.tagsFetched = false;
+          detail.tagError = String(error?.message || error);
+          detail.tagErrorAt = Date.now();
         }
       }
 
       detail.fetchedAt = Date.now();
       qualityCache[bvid] = detail;
     } catch (error) {
+      if (error?.rateLimited) {
+        rateLimitedUntil = Date.now() + RATE_LIMIT_BACKOFF;
+      }
       qualityCache[bvid] = {
         ...existing,
         fetchedAt: Date.now(),
@@ -968,24 +1038,47 @@
     } finally {
       pendingQuality.delete(bvid);
       activeQualityFetches -= 1;
-      if (!hasValidExtensionContext()) {
-        return;
+      if (hasValidExtensionContext()) {
+        queueCacheSave();
+        // Re-check only the cards showing this video, not the whole feed.
+        let queued = false;
+        cardStates.forEach((state, card) => {
+          if (state.bvid === bvid && card.isConnected) {
+            queued = queueCardForFilter(card) || queued;
+          }
+        });
+        if (queued) {
+          scheduleFilter();
+        }
+        pumpQualityQueue();
       }
-      queueCacheSave();
-      requestFullFilter();
-      pumpQualityQueue();
     }
   }
 
   function pumpQualityQueue() {
-    if (!hasValidExtensionContext() || !settings.enabled) {
+    if (!hasValidExtensionContext() || !settings.enabled || pumpTimer) {
       return;
     }
     while (activeQualityFetches < MAX_QUALITY_FETCHES && qualityQueue.length) {
+      const now = Date.now();
+      // Space requests out and back off after Bilibili's risk-control codes.
+      const wait = Math.max(rateLimitedUntil - now, lastFetchStart + MIN_FETCH_INTERVAL - now);
+      if (wait > 0) {
+        pumpTimer = setTimeout(() => {
+          pumpTimer = 0;
+          pumpQualityQueue();
+        }, wait);
+        return;
+      }
+      lastFetchStart = now;
       const bvid = qualityQueue.shift();
       activeQualityFetches += 1;
       fetchQuality(bvid);
     }
+  }
+
+  function recentTagError(entry) {
+    return Boolean(entry?.tagErrorAt && Date.now() - Number(entry.tagErrorAt) < ERROR_CACHE_AGE);
   }
 
   function queueQuality(bvid) {
@@ -996,7 +1089,7 @@
     if (cached?.error) {
       return;
     }
-    const needsTags = settings.tagKeywords.length && !cached?.tagsFetched;
+    const needsTags = settings.tagKeywords.length && !cached?.tagsFetched && !recentTagError(cached);
     if (cached && !cached.error && !needsTags) {
       return;
     }
@@ -1005,14 +1098,16 @@
     pumpQualityQueue();
   }
 
-  function buildReasons(title, upName, upUid, quality, context) {
+  function buildReasons(title, upName, upUid, quality, context, includeQuality = true) {
     const reasons = [];
     if (context.specialType) {
       reasons.push({ type: 'specialType', label: `特殊类型：${context.specialType}` });
     }
     const normalizedUpName = normalized(upName);
     const blockedUid = blockedUpByUid.get(String(upUid));
-    const blockedRecordName = normalizedUpName ? blockedUpByName.get(normalizedUpName) : null;
+    // A name saved alongside a UID only stands in when the card has no UID;
+    // otherwise a different UP who later takes that name would be blocked.
+    const blockedRecordName = normalizedUpName && !upUid ? blockedUpByName.get(normalizedUpName) : null;
     const exactName = normalizedUpName ? blockedNameByName.get(normalizedUpName) : '';
     const blockedEntry = blockedUid || blockedRecordName;
     if (blockedEntry) {
@@ -1030,6 +1125,10 @@
     const titleKeyword = title ? matchKeyword(title, keywordIndexes.title) : '';
     if (titleKeyword) {
       reasons.push({ type: 'titleKeyword', label: `标题关键词：${titleKeyword}` });
+    }
+
+    if (!includeQuality) {
+      return reasons;
     }
 
     if (quality && !quality.error) {
@@ -1082,11 +1181,19 @@
       return;
     }
     clearTimeout(historySaveTimer);
-    historySaveTimer = setTimeout(() => {
-      if (!hasValidExtensionContext()) {
+    historySaveTimer = setTimeout(async () => {
+      if (!hasValidExtensionContext() || !pendingHistory.length) {
         return;
       }
-      safeStorageSet('local', { [LOCAL_KEYS.history]: history });
+      // Read the stored list first so "清空记录" in the popup and records
+      // written by other tabs are respected instead of overwritten.
+      const additions = pendingHistory.slice().reverse();
+      pendingHistory = [];
+      const data = await storageGet('local', { [LOCAL_KEYS.history]: [] });
+      const stored = Array.isArray(data[LOCAL_KEYS.history]) ? data[LOCAL_KEYS.history] : [];
+      const ids = new Set(additions.map((item) => item.id));
+      const next = [...additions, ...stored.filter((item) => !ids.has(item?.id))].slice(0, HISTORY_LIMIT);
+      safeStorageSet('local', { [LOCAL_KEYS.history]: next });
     }, 350);
   }
 
@@ -1095,7 +1202,7 @@
       return;
     }
     sessionRecorded.add(record.id);
-    history = [record, ...history.filter((item) => item.id !== record.id)].slice(0, HISTORY_LIMIT);
+    pendingHistory.push(record);
     queueHistorySave();
   }
 
@@ -1116,8 +1223,7 @@
     try {
       chrome.runtime.sendMessage({
         type: 'BTF_STATE_CHANGED',
-        records: currentRecords,
-        history
+        records: currentRecords
       }, () => {
         try {
           if (chrome.runtime.lastError) {
@@ -1135,7 +1241,7 @@
   function getCardState(card) {
     let state = cardStates.get(card);
     if (!state) {
-      state = { record: null, slot: null };
+      state = { record: null, slot: null, bvid: '' };
       cardStates.set(card, state);
     }
     return state;
@@ -1227,11 +1333,22 @@
 
     ensureBlockButton(card, ownerInfo, titleInfo);
     const bvid = getBvid(titleInfo.url);
+    state.bvid = bvid;
     const seenCount = settings.qualityEnabled ? markSeen(bvid) : 0;
     const needsQualityData = settings.qualityEnabled
       || settings.categoryKeywords.length
       || settings.tagKeywords.length;
-    if (needsQualityData) {
+    // Cards already hidden by title/UP/blocklist/special-type rules do not
+    // need API data; skipping them keeps request volume down.
+    const hiddenWithoutData = needsQualityData && buildReasons(
+      titleInfo.title,
+      ownerInfo.upName,
+      ownerInfo.upUid,
+      null,
+      { sameUpIndex, seenCount, specialType },
+      false
+    ).length > 0;
+    if (needsQualityData && !hiddenWithoutData) {
       queueQuality(bvid);
     }
     const quality = getCachedQuality(bvid);
@@ -1480,7 +1597,6 @@
     };
     if (loadHistory) {
       Object.assign(localDefaults, {
-        [LOCAL_KEYS.history]: [],
         [LOCAL_KEYS.qualityCache]: {},
         [LOCAL_KEYS.seenVideos]: {}
       });
@@ -1514,7 +1630,6 @@
     };
     rebuildMatchingIndexes();
     if (loadHistory) {
-      history = Array.isArray(localData[LOCAL_KEYS.history]) ? localData[LOCAL_KEYS.history] : [];
       qualityCache = localData[LOCAL_KEYS.qualityCache] && typeof localData[LOCAL_KEYS.qualityCache] === 'object'
         ? localData[LOCAL_KEYS.qualityCache]
         : {};
@@ -1533,6 +1648,8 @@
       feedLoader?.dispose();
       feedLoader = null;
       qualityQueue.splice(0).forEach((bvid) => pendingQuality.delete(bvid));
+      clearTimeout(pumpTimer);
+      pumpTimer = 0;
       cardStates.forEach((state, card) => clearCardVisualState(card, state));
       cardStates.clear();
       pendingCards.clear();

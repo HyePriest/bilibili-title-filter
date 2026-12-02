@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "B站首页过滤",
-  "version": "0.7.11",
-  "description": "按标题、UP、特殊类型、分区、标签和质量评分过滤哔哩哔哩首页视频。",
+  "version": "0.8.1",
+  "description": "自动屏蔽B站网页广告，并按标题、UP、特殊类型、分区、标签和质量评分过滤首页视频。",
   "permissions": [
     "storage",
     "activeTab"
   ],
   "host_permissions": [
     "https://www.bilibili.com/*",
+    "https://search.bilibili.com/*",
     "https://api.bilibili.com/*"
   ],
   "content_security_policy": {
@@ -23,6 +24,12 @@
     "open_in_tab": true
   },
   "content_scripts": [
+    {
+      "matches": ["https://www.bilibili.com/*", "https://search.bilibili.com/*"],
+      "js": ["ad-filter.js"],
+      "css": ["ad-filter.css"],
+      "run_at": "document_start"
+    },
     {
       "matches": [
         "https://www.bilibili.com/*"
