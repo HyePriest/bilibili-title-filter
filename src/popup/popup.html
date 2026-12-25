@@ -67,7 +67,7 @@
 
         <article class="setting-card tips-card">
           <h2>首页小技巧</h2>
-          <p>鼠标移到首页视频封面上，左上角会出现 <b>屏蔽视频</b> 和 <b>拉黑UP</b>：同时提交 B 站原生“内容不感兴趣”，推荐会越用越干净。</p>
+          <p>鼠标移到首页视频卡片上，点击作者右侧的 <b>拉黑</b>。确认后会拉黑并屏蔽该 UP 主，卡片支持时还会提交“内容不感兴趣”。</p></p>
         </article>
       </section>
 
@@ -133,7 +133,7 @@
           <div class="card-heading">
             <div>
               <h2>推荐质量过滤（首页）</h2>
-              <p>读取公开数据评分，低于阈值时隐藏</p>
+              <p>低分视频会被过滤。已进入视野的视频保留原位，迟到的评分下次推荐时生效。</p>
             </div>
             <label class="switch" title="启用推荐质量过滤">
               <input id="quality-enabled" type="checkbox">
@@ -283,6 +283,7 @@
               <option value="timestamp">带时间标记</option>
             </select>
           </div>
+          <label class="small"><input type="checkbox" id="sub-punctuate" checked> 自动补中文标点（本地估算，含 SRT / VTT）</label>
           <textarea id="sub-preview" spellcheck="false" placeholder="字幕将在这里显示，可直接编辑后再导出。"></textarea>
           <div class="sub-actions">
             <button id="sub-copy" class="primary-button" type="button">复制文本</button>

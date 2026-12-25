@@ -9,6 +9,9 @@
 <main id="fixtures">
   <div class="feed-card" id="home-ad"><div class="bili-feed-card"><div class="bili-video-card"><a href="https://cm.bilibili.com/cm/api/fees/pc/sync/v2">推广封面</a><h3>送你一波积分</h3></div></div></div>
   <div class="feed-card" id="text-ad"><div class="bili-video-card"><span class="bili-video-card__stats--text">广告</span><h3>AI视频平台</h3></div></div>
+  <div class="floor-single-card" id="floor-ad"><span class="floor-title">推 广</span></div>
+  <div class="feed-card" id="attribute-ad"><svg aria-label="广告"></svg></div>
+  <div class="feed-card" id="recycled"><span data-goto="av">正常</span></div>
   <div class="feed-card" id="normal"><div class="bili-video-card"><h3>我为什么讨厌广告</h3><span class="bili-video-card__stats--text">100万</span></div></div>
   <div class="feed-card" id="fake-domain"><a href="https://example.com/?url=cm.bilibili.com">普通视频链接</a></div>
   <div class="feed-card" id="skeleton"><div class="bili-video-card__skeleton">加载中</div></div>
@@ -56,6 +59,14 @@
     await settle();
   }
   check('首页广告收起最外层网格占位', hidden('home-ad'));
+  check('楼层推广与无文字图标', hidden('floor-ad') && hidden('attribute-ad'));
+  const reused = $('recycled').firstElementChild;
+  reused.dataset.goto = 'ad_av';
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  check('动态广告属性及时收起', hidden('recycled'));
+  reused.dataset.goto = 'av';
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  check('复用为正常视频后恢复', !hidden('recycled'));
   check('仅广告徽标也能识别', hidden('text-ad'));
   check('播放页无跳转地址的推广卡片被隐藏', hidden('side-ad'));
   check('侧栏图片与横幅被隐藏', hidden('slide_ad') && hidden('banner'));

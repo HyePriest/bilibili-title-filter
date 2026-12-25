@@ -15,17 +15,25 @@
   const AD_SLOT = [
     '.video-card-ad-small', '.video-card-ad', '.ad-report',
     '#slide_ad', '.slide-ad-exp', '.ad-floor-exp', '.strip-ad',
-    '.bili-video-card__info--ad'
+    '.bili-video-card__info--ad', '.bili-video-card__ad', '.bili-video-card__image--ad',
+    '.bili-ad-card', '.feed-card-ad', '.video-card-ad-large', '.ad-card', '.ad-banner'
   ].join(',');
   const CARD = [
     '.feed-card', '.bili-feed-card', '.bili-video-card', '.floor-single-card',
-    '.video-page-card-small', '.video-card', '.video-item'
+    '.video-page-card-small', '.video-card', '.video-item', '.floor-card', '.bili-video-card-small'
   ].join(',');
   const STRONG_MARKER = [
+    '.ad-badge', '.bili-ad-icon', '.bili-video-card__info--ad-icon', '.bili-video-card__info--ad-tag',
+    '[data-ad-id]:not([data-ad-id=""]):not([data-ad-id="0"])', '[data-goto="ad"]', '[data-goto^="ad_"]',
+    'svg use[href$="#icon-ad"]', 'svg use[*|href$="#icon-ad"]',
     '.ad-icon', '.ad-tag', '.ad-label', '.bili-video-card__info--ad-creative',
     '.bili-video-card__info--creative-ad', '[data-is-ad="true"]', '[data-is-ad="1"]'
   ].join(',');
-  const TEXT_MARKER = '.bili-video-card__stats--text, [class*="badge"]';
+  const TEXT_MARKER = [
+    '.bili-video-card__stats--text', '[class*="badge"]', '[class*="tag"]', '[class*="label"]',
+    '.bili-video-card__info--bottom span', '.floor-title', '[aria-label="广告"]', '[aria-label="推广"]',
+    '[data-badge]', '[data-label]', '[data-tag]', 'svg title', 'img[alt="广告"]', 'img[alt="推广"]'
+  ].join(',');
   const MARKER = `${STRONG_MARKER},${TEXT_MARKER}`;
   const LINK = 'a[href*="cm.bilibili.com"],a[href*="/cm/api/"]';
   const SEARCH_SLOT = '.video-list.row > [class*="col_"]';
@@ -67,7 +75,10 @@
     each(element, MARKER, (marker) => {
       // Text badges count only when they say exactly 广告 / 推广, so titles
       // such as “我为什么讨厌广告” never match.
-      if (!matched && (marker.matches(STRONG_MARKER) || /^(广告|推广)$/.test(marker.textContent.trim()))) {
+      if (!matched && (marker.matches(STRONG_MARKER) || [
+        marker.textContent, marker.getAttribute('aria-label'), marker.getAttribute('alt'),
+        marker.dataset.badge, marker.dataset.label, marker.dataset.tag
+      ].some(value => value && /^(广告|推广|商业推广|赞助推广|廣告)$/.test(value.replace(/\s/g, ''))))) {
         matched = true;
       }
     });
@@ -80,6 +91,7 @@
       || element.closest('.feed-card')
       || element.closest('.floor-single-card')
       || element.closest('.bili-feed-card')
+      || element.closest('.feed-card-ad,.bili-ad-card,.video-card-ad-large')
       || element.closest('.video-card-ad-small,.video-card-ad')
       || element.closest(CARD)
       || element.closest(AD_SLOT);
@@ -130,13 +142,15 @@
   function queue(root) {
     if (!detecting || !root) return;
     pending.add(root);
-    if (!timer) timer = setTimeout(flush, 50);
+    if (!timer) timer = requestAnimationFrame(flush);
   }
 
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-      if (!target || target.closest(EXCLUDED)) continue;
+      if (!target || target.closest('[data-btf-ui]') || target.closest(EXCLUDED)) continue;
+      if (record.type === 'childList' && [...record.addedNodes, ...record.removedNodes]
+        .every(node => node.matches?.('[data-btf-ui]'))) continue;
       // Batch relevant subtrees instead of rescanning the whole document.
       const owner = slotFor(target);
       if (owner) queue(owner);
@@ -148,7 +162,7 @@
         const removedHiddenSlot = hidden.size > 0 && [...record.removedNodes].some((node) => (
           node.nodeType === 1 && [...hidden].some((slot) => node === slot || node.contains(slot))
         ));
-        if (removedHiddenSlot && !timer) timer = setTimeout(flush, 50);
+        if (removedHiddenSlot && !timer) timer = requestAnimationFrame(flush);
       } else if (!owner && target.matches(CANDIDATE)) {
         queue(target);
       }
@@ -171,7 +185,7 @@
     options = nextOptions;
     publishAttributes();
     observer.disconnect();
-    clearTimeout(timer);
+    cancelAnimationFrame(timer);
     timer = 0;
     pending.clear();
     detecting = Boolean(options.feed);
@@ -184,7 +198,8 @@
     scan(document);
     observer.observe(document, {
       childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ['class', 'id', 'href', 'data-is-ad']
+      attributes: true, attributeFilter: ['class', 'id', 'href', 'data-is-ad', 'data-goto', 'data-ad-id',
+        'data-badge', 'data-tag', 'data-label', 'aria-label', 'alt']
     });
   }
 

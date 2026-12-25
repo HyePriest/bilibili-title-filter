@@ -1,0 +1,27 @@
+.bili-dyn-up-list.btf-follow-bar {
+  flex-direction: column;
+  align-items: stretch;
+}
+.btf-follow-bar .bili-dyn-up-list__window { flex: none; padding-bottom: 0; }
+/* The previous arrow comes before the sticky "全部动态" item in the DOM. */
+.btf-follow-bar .bili-dyn-up-list__nav { height: 108px; z-index: 2; }
+.btf-follow-bar .bili-dyn-up-list__item__face span { background: #fa4668; }
+.btf-follow-bar .bili-dyn-up-list__item:first-of-type { margin-left: 0; }
+.btf-follow-bar .bili-dyn-up-list__content > .shim + .bili-dyn-up-list__item {
+  position: sticky; left: 0; z-index: 1; background: var(--bg1);
+}
+.btf-follow-bar.btf-open .bili-dyn-up-list__window {
+  max-height: min(44vh, 420px); overflow: hidden auto; overscroll-behavior: contain;
+}
+.btf-follow-bar.btf-open .bili-dyn-up-list__window::-webkit-scrollbar { display: block; width: 5px; }
+.btf-follow-bar.btf-open .bili-dyn-up-list__window::-webkit-scrollbar-thumb { background: var(--line_regular,#ddd); border-radius: 4px; }
+.btf-follow-bar.btf-open .bili-dyn-up-list__content {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(70px,1fr)); padding: 0 8px; justify-items: center;
+}
+.btf-follow-bar.btf-open .bili-dyn-up-list__item { margin: 0; }
+.btf-follow-bar.btf-open .shim, .btf-follow-bar.btf-open .bili-dyn-up-list__nav,
+.btf-follow-bar[data-count="0"] .bili-dyn-up-list__item:not(:nth-child(2)),
+.btf-follow-bar[data-count="1"] .bili-dyn-up-list__item:nth-child(4) { display:none; }
+.btf-follow-bar[data-count="0"] .bili-dyn-up-list__content::after {
+  content: '未找到匹配的关注'; color: var(--text3); align-self: center; grid-column: 2/-1; font-size: 13px;
+}

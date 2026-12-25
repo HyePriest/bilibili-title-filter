@@ -129,6 +129,8 @@ const feedResponse = {
   code: 0,
   data: { item: [
     { bvid: 'BV1Feed00001', goto: 'av', business_info: null },
+    { bvid: 'BV1FeedAd002', goto: 'av', card_goto: 'ad_av' },
+    { bvid: 'BV1FeedAd003', goto: 'av', is_ad: 1 },
     { bvid: 'BV1FeedAd001', goto: 'ad', business_info: { id: 1 } },
     { bvid: 'BV1Feed00002', goto: 'av', business_info: { is_ad: true, creative_id: 9 } }
   ] }
@@ -141,7 +143,7 @@ const replyResponse = {
   }] }
 };
 
-async function openPage(browser, url, storage) {
+async function openPage(browser, url, storage, viewResponse) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors = [];
   const apiCalls = [];
@@ -151,11 +153,12 @@ async function openPage(browser, url, storage) {
     if (!html) return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
   });
-  await page.route('https://api.bilibili.com/**', (route) => {
+  await page.route('https://api.bilibili.com/**', async (route) => {
     const requestUrl = route.request().url();
     apiCalls.push(`${route.request().method()} ${requestUrl}`);
     let body = { code: 0, data: {} };
-    if (requestUrl.includes('/index/top/feed/rcmd')) body = feedResponse;
+    if (viewResponse && requestUrl.includes('/web-interface/view?')) body = await viewResponse();
+    else if (requestUrl.includes('/index/top/feed/rcmd')) body = feedResponse;
     else if (requestUrl.includes('/x/v2/reply')) body = replyResponse;
     else if (requestUrl.includes('relation/modify')) body = { code: 0 };
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': new URL(url).origin, 'access-control-allow-credentials': 'true' } });
@@ -184,7 +187,7 @@ async function check(name, run) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {});
 
   // ---- homepage ----
   const home = await openPage(browser, 'https://www.bilibili.com/', {
@@ -222,24 +225,66 @@ async function check(name, run) {
     assert.equal(home.apiCalls.filter((call) => call.includes('/web-interface/view')).length, 0);
   });
 
+  await check('悬停时作者右侧只有一个拉黑按钮', async () => {
+    const group = hp.locator('#c1 .bili-video-card__info--owner + .btf-card-actions');
+    assert.deepEqual(await group.locator('button').allTextContents(), ['拉黑']);
+    assert.equal(await hp.locator('#c1 .bili-video-card__image button').count(), 0);
+    const opacity = () => group.evaluate(el => getComputedStyle(el).opacity);
+    await hp.hover('#c7');
+    await hp.waitForTimeout(180);
+    assert.equal(await opacity(), '0');
+    const before = await hp.locator('#c1').boundingBox();
+    await hp.hover('#c1');
+    await hp.waitForTimeout(180);
+    assert.equal(await opacity(), '1');
+    assert.equal(await hp.locator('#c7 .btf-card-actions').evaluate(el => getComputedStyle(el).opacity), '0');
+    assert.deepEqual(await hp.locator('#c1').boundingBox(), before);
+  });
+  await check('无不感兴趣入口的首屏卡片仍显示拉黑按钮，取消后不发请求', async () => {
+    const count = home.apiCalls.length;
+    await hp.evaluate(() => {
+      document.querySelector('#c1 .enable-no-interest').classList.remove('enable-no-interest');
+      window.confirm = text => { window.__prompt = text; return false; };
+    });
+    await hp.waitForTimeout(80);
+    await hp.click('#c1 .btf-block-up-button', { timeout: 1500 });
+    assert.match(await hp.evaluate(() => window.__prompt), /直接加入/);
+    assert.equal(home.apiCalls.length, count);
+    assert.equal(await hp.locator('.btf-action-toast--visible').count(), 0);
+    await hp.evaluate(() => { window.confirm = () => true; });
+    await hp.route('**/x/relation/modify**', route => route.fulfill({
+      json: { code: -101, message: '请先登录' },
+      headers: { 'access-control-allow-origin': 'https://www.bilibili.com', 'access-control-allow-credentials': 'true' }
+    }), { times: 1 });
+    await hp.click('#c1 .btf-block-up-button');
+    const error = hp.locator('.btf-action-toast--visible[data-tone="error"]');
+    await error.waitFor({ timeout: 2000 });
+    assert.match(await error.innerText(), /UP111.*失败.*请先登录/);
+    await hp.evaluate(() => {
+      document.querySelector('#c1 .bili-video-card').classList.add('enable-no-interest');
+      window.confirm = () => true;
+    });
+  });
   await hp.hover('#c7');
-  await hp.click('#c7 .btf-block-video-button');
-  await hp.waitForTimeout(1500);
-  await check('“屏蔽视频”按钮：提交不感兴趣、写入名单并隐藏', async () => {
-    const stored = await hp.evaluate(() => window.__store.local.btfBlockedVideos.map((item) => item.bvid));
-    assert.ok(stored.includes('BV1FloorCd01'));
-    assert.equal(await isHidden(hp, '#c7'), true);
-    assert.equal(await hp.$eval('#c7 .bili-video-card__no-interest', (element) => element.style.display), 'block');
+  await check('楼层卡片保留原生入口，插件只提供拉黑', async () => {
+    assert.equal(await hp.locator('#c7 .bili-video-card__info--no-interest').count(), 1);
+    assert.deepEqual(await hp.locator('#c7 .btf-card-actions button').allTextContents(), ['拉黑']);
+    assert.equal(await hp.locator('.btf-block-video-button').count(), 0);
   });
 
   await hp.hover('#c1');
   await hp.click('#c1 .btf-block-up-button');
   await hp.waitForTimeout(1500);
-  await check('“拉黑UP”按钮：官方拉黑并加入插件名单', async () => {
+  await check('一次确认提交不感兴趣、官方拉黑并屏蔽 UP', async () => {
+    assert.match(await hp.locator('.btf-action-toast--visible[data-tone="success"]').innerText({timeout:1500}), /拉黑成功.*UP111/);
+    assert.equal(await hp.$eval('#c1 .bili-video-card__no-interest', el => el.style.display), 'block');
+    assert.deepEqual(await hp.evaluate(() => window.__store.local.btfBlockedVideos.map(v => v.bvid)), ['BV1Blocked01']);
     assert.ok(home.apiCalls.some((call) => call.startsWith('POST') && call.includes('relation/modify')));
     const ups = await hp.evaluate(() => window.__store.local.btfBlockedUps);
     assert.deepEqual(ups.map((up) => [up.uid, up.source]), [['111', 'official']]);
-    assert.equal(await isHidden(hp, '#c1'), true);
+    assert.equal(await isHidden(hp, '#c1'), false);
+    assert.equal(await hp.locator('#c1 .bili-video-card__no-interest').isVisible(), true);
+    assert.equal(await hp.locator('#c1 .btf-card-actions').count(), 0);
   });
 
   await hp.evaluate(() => window.__setStorage('sync', { btfAdOptions: { feed: false, carousel: false } }));
@@ -255,6 +300,88 @@ async function check(name, run) {
     assert.equal(await hp.$$eval('.btf-card-actions', (items) => items.length), 0);
   });
   await check('首页无脚本错误', async () => assert.deepEqual(home.errors, []));
+
+  // Hold scores until the top row has already scrolled out of view.
+  const gridUrl = 'https://www.bilibili.com/?stable-grid';
+  const gridCards = Array.from({length: 28}, (_, i) => homeCard('g' + i, {
+    bvid: 'BV' + String(i).padStart(10, '0'), uid: String(200 + i), title: '视频' + i
+  }));
+  pages[gridUrl] = '<main style="display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:260px">' + gridCards.join('') + '</main>' + nativeMenuScript;
+  let releaseScores;
+  const gate = new Promise(resolve => { releaseScores = resolve; });
+  const cached = Object.fromEntries(gridCards.flatMap((_, i) => [0, 27].includes(i) ? [] : [
+    ['BV' + String(i).padStart(10, '0'), { fetchedAt: Date.now(), duration: 120, stat: {view: 300, like: 20} }]
+  ]));
+  const grid = await openPage(browser, gridUrl, {
+    sync: {btfQualityEnabled:true, btfSpecialTypesVersion:2}, local:{btfQualityCache:cached}
+  }, () => gate);
+  const gp = grid.page;
+  const positions = () => gp.evaluate(() => [...document.querySelectorAll('.feed-card')].slice(0, 20).map(card => {
+    const rect = card.getBoundingClientRect();
+    return [card.id, rect.left, rect.top + scrollY];
+  }));
+  const original = await positions();
+  await gp.mouse.wheel(0, 360);
+  await gp.waitForFunction(() => scrollY > 270);
+  releaseScores({code:0, data:{duration:120, stat:{view:100000, like:0, coin:0, favorite:0}}});
+  await check('滚动后迟到的低评分不移动已浏览的视频，屏幕下方继续过滤', async () => {
+    await gp.waitForSelector('#g27[data-btf-hidden-slot]', {state:'attached',timeout:3500});
+    assert.deepEqual(await positions(), original);
+    await gp.mouse.wheel(0, -360);
+    await gp.waitForFunction(() => scrollY === 0);
+    await gp.evaluate(() => document.querySelector('#g0 .bili-video-card').classList.add('updated'));
+    await gp.waitForTimeout(150);
+    assert.deepEqual(await positions(), original);
+    assert.deepEqual(grid.errors, []);
+  });
+  await check('迟到的评分会缓存，下次同一视频出现时正常过滤', async () => {
+    await gp.waitForFunction(() => window.__store.local.btfQualityCache.BV0000000000, null, {timeout:3000});
+    await gp.evaluate(html => document.querySelector('main').insertAdjacentHTML('beforeend', html), gridCards[0].replace('id="g0"', 'id="repeat"'));
+    await gp.waitForSelector('#repeat[data-btf-hidden-slot]', {state:'attached',timeout:2000});
+  });
+  await check('慢速拉黑后同一 UP 的两个已显示位置保留，其他卡片不换行换列', async () => {
+    const endpoint = '**/x/relation/modify**';
+    let finish;
+    const response = new Promise(resolve => { finish = resolve; });
+    await gp.route(endpoint, async route => {
+      await response;
+      await route.fulfill({json:{code:0}, headers:{
+        'access-control-allow-origin':'https://www.bilibili.com', 'access-control-allow-credentials':'true'
+      }});
+    });
+    await gp.evaluate(() => {
+      document.querySelector('#g5 .bili-video-card__info--owner').href = '//space.bilibili.com/201';
+    });
+    await gp.hover('#g1');
+    await gp.click('#g1 .btf-block-up-button');
+    const panel = gp.locator('#g1 .bili-video-card__no-interest');
+    await panel.waitFor({state:'visible',timeout:2000});
+    assert.match(await gp.locator('.btf-action-toast--visible[data-tone="pending"]').innerText({timeout:1500}), /正在拉黑.*UP201/);
+    assert.equal(await panel.evaluate(el => getComputedStyle(el).pointerEvents), 'auto');
+    await gp.mouse.wheel(0, 450);
+    await gp.waitForFunction(() => scrollY >= 400);
+    const scroll = await gp.evaluate(() => scrollY);
+    assert.deepEqual(await positions(), original);
+    finish();
+    await gp.waitForSelector('#g5[data-btf-held-slot]', {state:'attached',timeout:2500});
+    await gp.waitForTimeout(250);
+    assert.equal(await gp.evaluate(() => scrollY), scroll);
+    assert.deepEqual(await positions(), original);
+    assert.equal(await panel.isVisible(), true);
+    assert.equal(await panel.innerText(), '已减少推荐');
+    assert.equal(await gp.locator('#g1[aria-hidden], #g1[data-btf-hidden-slot]').count(), 0);
+    assert.equal(await gp.locator('#g5 .bili-video-card').isVisible(), false);
+    assert.equal(await gp.locator('#g1').evaluate(el => getComputedStyle(el, '::after').content), 'none');
+    await gp.evaluate(html => document.querySelector('main').insertAdjacentHTML('beforeend',html),
+      gridCards[1].replace('id="g1"', 'id="fresh"'));
+    await gp.waitForSelector('#fresh[data-btf-hidden-slot]', {state:'attached',timeout:2000});
+    assert.equal(await gp.locator('#fresh').boundingBox(), null);
+    await gp.evaluate(() => window.__setStorage('local', {btfBlockedUps:[]}));
+    await gp.waitForSelector('#g5 .bili-video-card', {state:'visible',timeout:2000});
+    assert.equal(await gp.locator('[data-btf-held-slot], [data-btf-block-pending]').count(), 0);
+    assert.deepEqual(grid.errors, []);
+  });
+  await gp.close();
 
   // ---- video page ----
   const video = await openPage(browser, 'https://www.bilibili.com/video/BV1Current01/', {

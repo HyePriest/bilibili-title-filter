@@ -1,5 +1,11 @@
-[data-btf-hidden-slot="true"] {
+[data-btf-hidden-slot="true"]:not([data-btf-held-slot]) {
   display: none !important;
+}
+
+/* Only non-native matches need to be hidden without collapsing the row. */
+main [data-btf-held-slot] {
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 /* Keep the native load trigger at the first vacancy after filtering packs rows. */
@@ -7,67 +13,44 @@ main [data-btf-load-anchor="true"] {
   order: 1 !important;
 }
 
-main [data-btf-load-placeholder="true"] {
+main [data-btf-load-placeholder="true"]:has(.bili-video-card__skeleton, .floor-skeleton):not(:has(a[href*="/video/"], a[href*="live.bilibili.com"])) {
   order: 2 !important;
 }
 
-[data-btf-action-host="true"] {
-  position: relative;
+/* Reserve one compact row so hovering never changes the card height. */
+.bili-video-card__info--owner:has(+ .btf-card-actions) {
+  min-width: 0;
 }
 
-/* Card actions sit on the cover's top-left corner (B站's own “稍后再看” is top-right). */
 .btf-card-actions {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 3;
-  display: flex;
-  gap: 4px;
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin-left: 6px;
+  white-space: nowrap;
+  vertical-align: middle;
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
 }
 
-.btf-card-actions--inline {
-  position: static;
-  display: inline-flex;
-  margin-left: 6px;
-  vertical-align: middle;
-}
-
 [data-btf-card-ui="true"]:hover .btf-card-actions,
-.btf-card-actions:focus-within {
+.btf-card-actions:has(:focus-visible) {
   opacity: 1;
   pointer-events: auto;
 }
 
 .btf-card-actions button {
   appearance: none;
-  padding: 2px 7px;
-  border: 0;
-  border-radius: 5px;
-  background: rgba(24, 25, 28, 0.72);
-  color: #fff;
-  font: 12px/18px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  cursor: pointer;
-  backdrop-filter: blur(4px);
-  transition: background-color 120ms ease;
-}
-
-.btf-card-actions--inline button {
-  border: 1px solid rgba(251, 114, 153, 0.55);
+  box-sizing: border-box;
+  height: 17px;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
   background: transparent;
   color: #fb7299;
-  backdrop-filter: none;
-}
-
-.btf-card-actions button[hidden] {
-  display: none;
-}
-
-.btf-card-actions .btf-block-video-button:hover:not(:disabled) {
-  background: #00aeec;
-  color: #fff;
+  font: 12px/15px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  cursor: pointer;
 }
 
 .btf-card-actions .btf-block-up-button:hover:not(:disabled) {

@@ -739,7 +739,7 @@
     $('#video-count').textContent = String(all.length);
     videoList.replaceChildren();
     if (!items.length) {
-      videoList.append(createElement('div', 'empty-state', all.length ? '没有匹配的视频' : '还没有屏蔽视频。可在首页封面上点“屏蔽视频”，或在上方粘贴 BV 号。'));
+      videoList.append(createElement('div', 'empty-state', all.length ? '没有匹配的视频' : '还没有屏蔽视频。可在上方粘贴 BV 号或视频链接。'));
       return;
     }
     const fragment = document.createDocumentFragment();

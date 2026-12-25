@@ -43,10 +43,9 @@
     if (!item || typeof item !== 'object') {
       return false;
     }
-    const gotoValue = String(item.goto || item.card_goto || '');
-    return gotoValue === 'ad'
-      || gotoValue.startsWith('ad_')
-      || item.is_ad === true
+    return [item.goto, item.card_goto, item.card_type].some(value => /^ad(?:$|[_-])/i.test(value))
+      || [true, 1, '1', 'true'].includes(item.is_ad)
+      || Number(item.ad_id) > 0
       || hasContent(item.business_info)
       || hasContent(item.ad_info);
   }

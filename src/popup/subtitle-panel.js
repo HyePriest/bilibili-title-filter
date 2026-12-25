@@ -23,8 +23,13 @@
       ['sub-copy', 'sub-txt', 'sub-md', 'sub-srt', 'sub-vtt'].forEach((id) => { $(id).disabled = !enabled; });
     }
 
+    function outputCues() {
+      const chinese = /^(?:ai-)?zh(?:-|$)/i.test(currentTrack?.lan || '') || /中文|汉语|国语/.test(currentTrack?.name || '');
+      return $('sub-punctuate').checked && (chinese || !currentTrack?.lan) ? Sub.punctuateCues(cues) : cues;
+    }
+
     function refreshPreview() {
-      $('sub-preview').value = Sub.formatText(cues, $('sub-format').value);
+      $('sub-preview').value = Sub.formatText(outputCues(), $('sub-format').value);
       $('sub-cue-count').textContent = `${cues.length} 条字幕`;
       $('sub-char-count').textContent = `${$('sub-preview').value.length} 字`;
       setExportEnabled(cues.length > 0);
@@ -120,14 +125,15 @@
       $('sub-read').addEventListener('click', read);
       $('sub-track').addEventListener('change', switchTrack);
       $('sub-format').addEventListener('change', refreshPreview);
+      $('sub-punctuate').addEventListener('change', refreshPreview);
       $('sub-preview').addEventListener('input', () => {
         $('sub-char-count').textContent = `${$('sub-preview').value.length} 字`;
       });
       $('sub-copy').addEventListener('click', copy);
       $('sub-txt').addEventListener('click', () => cues.length && download($('sub-preview').value, 'txt'));
       $('sub-md').addEventListener('click', () => cues.length && download(Sub.markdownText(video, currentTrack?.name, $('sub-preview').value), 'md'));
-      $('sub-srt').addEventListener('click', () => cues.length && download(Sub.srtText(cues), 'srt'));
-      $('sub-vtt').addEventListener('click', () => cues.length && download(Sub.vttText(cues), 'vtt'));
+      $('sub-srt').addEventListener('click', () => cues.length && download(Sub.srtText(outputCues()), 'srt'));
+      $('sub-vtt').addEventListener('click', () => cues.length && download(Sub.vttText(outputCues()), 'vtt'));
       setExportEnabled(false);
     }
 

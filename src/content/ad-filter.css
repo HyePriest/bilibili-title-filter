@@ -32,7 +32,7 @@ html[data-btf-ad-carousel="true"] .container:has(> .recommended-swipe) > * {
   margin-top: 0 !important;
 }
 
-html[data-btf-ad-carousel="true"] .container:has(> .recommended-swipe) > .feed-card:not([data-btf-hidden-slot="true"]):not([data-btf-ad-hidden="true"]) {
+html[data-btf-ad-carousel="true"] .container:has(> .recommended-swipe) > .feed-card:not([data-btf-hidden-slot="true"]:not([data-btf-held-slot])):not([data-btf-ad-hidden="true"]) {
   display: block !important;
 }
 
@@ -43,6 +43,8 @@ html:has(.bili-feed4, .recommended-container_floor-aside) {
 
 /* 播放页侧栏与横幅 */
 html[data-btf-ad-sidebar="true"] :is(
+  .video-card-ad-large,
+  .video-page-ad-card,
   .video-card-ad-small,
   .video-card-ad,
   .ad-report,
@@ -66,6 +68,9 @@ html[data-btf-ad-sidebar="true"] :is(
 
 /* 播放器内推广浮层（商品卡、链接 / 投票类商业弹幕、暂停广告） */
 html[data-btf-ad-player="true"] :is(
+  .bpx-player-ad-wrap,
+  .bpx-player-ad-container,
+  .bpx-player-video-area .bpx-player-popup-ad,
   .bpx-player-cmd-dm-wrap,
   .bili-cmd-shrink,
   .bpx-player-video-area [class*="pause-ad"],
@@ -90,6 +95,8 @@ html[data-btf-ad-comment="true"] :is(.jump-link.search-word .icon, .icon.search-
 
 /* 动态页商品广告 */
 html[data-btf-ad-dynamic="true"] :is(
+  .bili-dyn-item:has(.bili-dyn-item__ads, .bili-dyn-ads, .bili-dyn-card-ad),
+  .bili-dyn-card-ad,
   .bili-dyn-ads,
   .bili-dyn-card-goods,
   .dyn-goods,

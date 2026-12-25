@@ -64,3 +64,22 @@ test('protobuf subtitle list is parsed', () => {
   assert.equal(tracks[0].lan, 'ai-zh');
   assert.equal(tracks[0].url, 'https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/1.json');
 });
+
+test('Chinese punctuation follows pauses and questions without retiming originals', () => {
+  const raw = ['大家好', '今天我们来看看', '这个问题', '你听懂了吗', '谢谢大家！'].map((content, i) =>
+    ({ from: i * 2, to: i * 2 + (i === 2 ? 1 : 2), content }));
+  const out = S.punctuateCues(raw);
+  assert.equal(S.articleText(out), '大家好，今天我们来看看这个问题。你听懂了吗？谢谢大家！');
+  assert.deepEqual(S.punctuateCues(out), out);
+  assert.equal(raw[0].content, '大家好');
+  assert.match(S.srtText(out), /00:00:06,000 --> 00:00:08,000\n你听懂了吗？/);
+  assert.match(S.vttText(out), /00:00:04\.000 --> 00:00:05\.000\n这个问题。/);
+});
+
+test('preserve existing punctuation, fragments and Latin text', () => {
+  const run = (...items) => S.articleText(S.punctuateCues(items.map((content, i) => ({content, from:i, to:i+1}))));
+  assert.equal(run('这就是我们要找的', '答案'), '这就是我们要找的答案。');
+  assert.equal(run('原文已经有标点', '，不用再加。'), '原文已经有标点，不用再加。');
+  assert.equal(run('Hello', 'world'), 'Hello world');
+  assert.equal(run('现在是2026', '年12月'), '现在是2026年12月。');
+});

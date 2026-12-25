@@ -70,6 +70,7 @@
     scheduled = false;
     cancelAnimationFrame(filterFrame);
     feedLoader?.dispose();
+    exposure?.disconnect();
     cardStates.forEach((state, card) => clearCardVisualState(card, state));
     cardStates.clear();
     pendingCards.clear();
@@ -199,8 +200,10 @@
 
   function queueCacheSave() {
     if (!hasValidExtensionContext()) return;
-    clearTimeout(cacheSaveTimer);
+    // A continuous stream of scores must not postpone saving until scrolling stops.
+    if (cacheSaveTimer) return;
     cacheSaveTimer = setTimeout(async () => {
+      cacheSaveTimer = 0;
       if (!hasValidExtensionContext()) return;
       // Merge with entries other tabs saved; newest fetch wins.
       const data = await storage.get('local', { [LOCAL_KEYS.qualityCache]: {} });
@@ -388,6 +391,39 @@
 
   // ---------- rules ----------
 
+  // Once a recommendation has been on screen, a late score must not shift
+  // every following card. Track exposure even when the user scrolls back up.
+  const exposure = profile.quality ? new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const rating = cardStates.get(entry.target)?.rating;
+      if (!rating || !entry.isIntersecting || entry.time < rating.started) continue;
+      rating.locked = true;
+      exposure.unobserve(entry.target);
+    }
+  }) : null;
+
+  function stableRating(quality, context) {
+    const { card, state } = context;
+    const mode = settings.qualityMode;
+    const previous = state.rating;
+    if (previous?.mode === mode && previous.locked) return previous.result;
+    const result = Quality.evaluate(quality || {}, context, mode);
+    if (!state.bvid) return result;
+    if (!previous || previous.mode !== mode) {
+      state.rating = { mode, result, started: performance.now(), locked: result.hidden };
+      if (!result.hidden) exposure.observe(card);
+      else exposure.unobserve(card);
+    } else if (result.hidden) {
+      // The observer callback can trail a fast scroll by a frame.
+      if (card.getBoundingClientRect().top >= innerHeight) previous.result = result;
+      previous.locked = true;
+      exposure.unobserve(card);
+    } else {
+      previous.result = result;
+    }
+    return state.rating.result;
+  }
+
   function buildReasons(info, quality, context, includeApiRules = true) {
     const reasons = [];
     if (context.specialType) {
@@ -436,7 +472,7 @@
       if (tag) reasons.push({ type: 'tagKeyword', label: `标签关键词：${tag}` });
     }
     if (settings.qualityEnabled) {
-      const result = Quality.evaluate(quality || {}, context, settings.qualityMode);
+      const result = stableRating(quality, context);
       if (result.hidden) {
         reasons.push({ type: 'quality', label: `质量分${result.score}（阈值${result.threshold}）` });
         result.details.filter((item) => item.points < 0)
@@ -527,6 +563,7 @@
 
   function releaseSlot(slot) {
     slot?.removeAttribute('data-btf-hidden-slot');
+    slot?.removeAttribute('data-btf-held-slot');
     slot?.removeAttribute('aria-hidden');
   }
 
@@ -536,10 +573,11 @@
     if (state) {
       state.slot = null;
       state.record = null;
+      state.itemKey = '';
     }
   }
 
-  function applyCardVisibility(card, state, shouldHide) {
+  function applyCardVisibility(card, state, shouldHide, keepPosition) {
     if (!shouldHide) {
       releaseSlot(state.slot);
       state.slot = null;
@@ -556,6 +594,8 @@
     }
     if (state.slot && state.slot !== slot) releaseSlot(state.slot);
     state.slot = slot;
+    if (keepPosition) slot.setAttribute('data-btf-held-slot', 'true');
+    else slot.removeAttribute('data-btf-held-slot');
     if (slot.getAttribute('data-btf-hidden-slot') !== 'true') {
       slot.setAttribute('data-btf-hidden-slot', 'true');
       slot.setAttribute('aria-hidden', 'true');
@@ -578,6 +618,15 @@
     return result;
   }
 
+  const NATIVE_FEEDBACK = '.bili-video-card__no-interest, .bili-live-card__no-interest';
+
+  function hasNativeFeedback(card) {
+    const overlay = card.querySelector(NATIVE_FEEDBACK);
+    if (!overlay || !overlay.getClientRects().length) return false;
+    const style = getComputedStyle(overlay);
+    return style.visibility !== 'hidden' && style.display !== 'none';
+  }
+
   function processCard(card, specialTypeHint, sameUpIndex) {
     const state = getCardState(card);
     const titleInfo = cards.readTitleInfo(card);
@@ -585,26 +634,53 @@
     const specialType = profile.special ? (specialTypeHint || cards.readSpecialType(card, indexes.special)) : '';
     if (!(titleInfo.title || titleInfo.url || ownerInfo.upUid || specialType)) {
       // Bilibili reuses card nodes while fetching the next recommendations.
-      // Release the previous result and keep its native loading skeleton visible.
+      // Remove stale actions before this node is reused for another author.
+      actions?.removeButtons(card);
+      exposure?.unobserve(card);
+      state.rating = null;
+      state.bvid = '';
       clearCardVisualState(card, state);
       return;
     }
-    if (profile.actions) actions.ensureButtons(card, ownerInfo, titleInfo);
+    // Bilibili owns its feedback panel, including its links and undo control.
+    const nativeFeedback = profile.actions && hasNativeFeedback(card);
+    if (profile.actions) {
+      if (nativeFeedback && indexes.upByUid.has(String(ownerInfo.upUid))) actions.removeButtons(card);
+      else actions.ensureButtons(card, ownerInfo, titleInfo);
+    }
 
     const bvid = Cards.getBvid(titleInfo.url);
+    if (state.rating && (state.bvid !== bvid || !settings.qualityEnabled || state.rating.mode !== settings.qualityMode)) {
+      exposure.unobserve(card);
+      state.rating = null;
+    }
     state.bvid = bvid;
     const info = { ...titleInfo, upName: ownerInfo.upName, upUid: ownerInfo.upUid, bvid };
     const seenCount = profile.quality && settings.qualityEnabled ? markSeen(bvid) : 0;
-    const context = { sameUpIndex, seenCount, specialType, stats: cards.readStats(card) };
+    const context = { card, state, sameUpIndex, seenCount, specialType, stats: cards.readStats(card) };
     // Cards already hidden by local rules do not need API data.
     if (needsApiData(context.stats) && !buildReasons(info, null, context, false).length) {
       queueQuality(bvid);
     }
     const reasons = buildReasons(info, getCachedQuality(bvid), context);
     const record = reasons.length ? buildRecord(card, reasons, info) : null;
+    const key = recordKey(info);
+    const shouldHide = Boolean(record && !nativeFeedback && !temporarilyShown.has(record.id));
+    // Late blocklist updates can hit several cards at once. Do not collapse
+    // already rendered cells above or inside the viewport. New cards pack normally.
+    let keepPosition = false;
+    if (profile.id === 'home' && shouldHide && state.itemKey === key) {
+      if (state.slot) {
+        keepPosition = state.slot.hasAttribute('data-btf-held-slot');
+      } else {
+        const rect = card.getBoundingClientRect();
+        keepPosition = rect.height > 0 && rect.top < innerHeight;
+      }
+    }
+    state.itemKey = key;
     state.record = record;
     if (record) addToHistory(record);
-    applyCardVisibility(card, state, Boolean(record && !temporarilyShown.has(record.id)));
+    applyCardVisibility(card, state, shouldHide, keepPosition);
   }
 
   function queueCardForFilter(card, specialTypeHint = '') {
@@ -623,34 +699,11 @@
     return queued;
   }
 
-  function captureScrollAnchors() {
-    if (scrollY <= 0) return [];
-    const seen = new Set();
-    return [...document.querySelectorAll(cards.CARD_SELECTOR)]
-      .map((element) => cards.normalizeCardElement(element))
-      .filter((card) => {
-        if (!card?.isConnected || seen.has(card)) return false;
-        seen.add(card);
-        const rect = card.getBoundingClientRect();
-        return rect.bottom > 0 && rect.top < innerHeight;
-      })
-      .slice(0, 12)
-      .map((card) => ({ card, top: card.getBoundingClientRect().top }));
-  }
-
-  function restoreScrollAnchor(anchors) {
-    const anchor = anchors.find(({ card }) => card.isConnected && !card.closest('[data-btf-hidden-slot="true"]'));
-    if (!anchor) return;
-    const delta = anchor.card.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(delta) > 1 && Math.abs(delta) < innerHeight * 2) scrollBy(0, delta);
-  }
-
   function filterPage() {
     scheduled = false;
     filterFrame = 0;
     if (!hasValidExtensionContext() || !isActive()) return;
 
-    const anchors = captureScrollAnchors();
     const wasFullScan = fullScanRequested;
     const toProcess = wasFullScan ? cards.collectCards(document, indexes.special) : new Map(pendingCards);
     fullScanRequested = false;
@@ -661,6 +714,7 @@
     cardStates.forEach((state, card) => {
       if (!card.isConnected || (fullScanSet && !fullScanSet.has(card))) {
         clearCardVisualState(card, state);
+        exposure?.unobserve(card);
         cardStates.delete(card);
       }
     });
@@ -679,7 +733,6 @@
     currentRecords = [...cardStates.entries()]
       .filter(([card, state]) => card.isConnected && state.record)
       .map(([, state]) => state.record);
-    restoreScrollAnchor(anchors);
     broadcastState();
     feedLoader?.schedule();
   }
@@ -717,6 +770,9 @@
   function mutationNeedsFilter(mutation) {
     const target = mutation.target?.nodeType === Node.ELEMENT_NODE ? mutation.target : mutation.target?.parentElement;
     if (!target || isExtensionUiNode(target)) return false;
+    if (mutation.attributeName === 'style' || mutation.attributeName === 'hidden') {
+      return profile.actions && target.matches(NATIVE_FEEDBACK) && cards.isWithinScope(target);
+    }
     if (!cards.isWithinScope(target)) {
       // A newly mounted/replaced scope container is reported on its parent.
       return mutation.type === 'childList' && [...mutation.addedNodes, ...mutation.removedNodes]
@@ -774,6 +830,7 @@
       filterFrame = 0;
       scheduled = false;
       feedLoader?.dispose();
+      exposure?.disconnect();
       feedLoader = null;
       qualityQueue.splice(0).forEach((bvid) => pendingQuality.delete(bvid));
       clearTimeout(pumpTimer);
@@ -797,7 +854,7 @@
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['href', 'title', 'class', 'data-badge', 'data-tag', 'data-label']
+      attributeFilter: ['href', 'title', 'class', 'style', 'hidden', 'data-badge', 'data-tag', 'data-label']
     });
     requestFullFilter();
   }
@@ -858,10 +915,6 @@
         getBlockedUp: (uid) => indexes.upByUid.get(String(uid)),
         onBlockedUpSaved: (list) => {
           settings.blockedUps = Config.normalizeBlockedUps(list);
-          indexes = buildIndexes(settings);
-        },
-        onBlockedVideoSaved: (list) => {
-          settings.blockedVideos = Config.normalizeBlockedVideos(list);
           indexes = buildIndexes(settings);
         },
         refilter: requestFullFilter

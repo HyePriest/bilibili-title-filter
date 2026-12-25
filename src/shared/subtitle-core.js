@@ -213,6 +213,40 @@
     return separator ? `${base}${separator}${String(ms).padStart(3, '0')}` : base;
   }
 
+  // Infer boundaries locally without changing the source cues or their timing.
+  function punctuateCues(cues) {
+    const end = /[。！？!?…][”’」』）]*$/u;
+    const marked = /[，。！？、；：…,.!?:;—～][”’」』）]*$/u;
+    let length = 0;
+    return cues.map((cue, i) => {
+      const text = cue.content;
+      const next = cues[i + 1];
+      const following = next?.content || '';
+      const gap = next ? next.from - cue.to : Infinity;
+      length += text.length;
+      let mark = '';
+      if (/\p{Script=Han}/u.test(text) && !marked.test(text)
+          && !/^[，。！？、；：…,.!?:;”’」』）]/u.test(following)) {
+        const joins = next && gap < 0.8 && (
+          /(?:看看|看一下|聊聊|讲讲|介绍一下|告诉大家|取决于|意味着|所谓的)$/u.test(text)
+          ||
+          /(?:我们|你们|他们|这个|那个|一个|关于|通过|为了|因为|如果|比如说|就是|是|的|把|被|在|和|与|从|对|让|很|要|会|能|到|给|跟|比|或|将|了一个|[（“《])$/u.test(text)
+          || /^(?:的|了|着|吗|呢|么|吧|啊|嘛|的话|以及)/u.test(following)
+          || (/[a-zA-Z0-9]$/.test(text) && /^[a-zA-Z0-9年月日个万亿%]/.test(following))
+        );
+        if (/[吗嗎]$|(?:为什么|怎么|什么|哪|谁|多少|如何|是不是|能不能).*呢$|(?:怎么办|怎么回事|对不对|好不好|是不是)$|^(?:为什么|凭什么|这是什么|你觉得呢)$/u.test(text)) {
+          mark = '？';
+        } else if (!joins) {
+          if (!next || gap >= 0.8 || length >= 42 || /^(?:接下来|下面我们|大家好|最后我们|总之)/.test(following)) mark = '。';
+          else if (gap >= 0.25 || text.length >= 6 || /^(?:大家好|朋友们|首先|其次|最后|其实|所以|但是|然后|那么)$/.test(text)
+              || /^(?:但是|可是|因为|所以|然后|而且|那么|不过|如果|我们|今天)/.test(following)) mark = '，';
+        }
+      }
+      if (end.test(text + mark)) length = 0;
+      return mark ? { ...cue, content: text + mark } : cue;
+    });
+  }
+
   // Joins cues without rewriting them; long paragraphs break after 。！？
   function articleText(cues) {
     let result = '';
@@ -390,6 +424,7 @@
     parseSubtitleProto,
     tracksFromResources,
     parseCues,
+    punctuateCues,
     timestamp,
     articleText,
     formatText,

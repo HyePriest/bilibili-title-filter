@@ -20,7 +20,7 @@ const pages = [
 (async () => {
   const server = await start();
   const base = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {});
   let failed = 0;
   for (const [url, selector] of pages) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

@@ -25,7 +25,8 @@
 
     function isPlaceholder(element) {
       return Boolean(element?.matches('.bili-video-card, .floor-single-card')
-        && element.querySelector('.bili-video-card__skeleton, .floor-skeleton'));
+        && element.querySelector('.bili-video-card__skeleton, .floor-skeleton')
+        && !element.querySelector('a[href*="/video/"], a[href*="live.bilibili.com"]'));
     }
 
     function clearPlaceholderOrder() {
@@ -94,7 +95,10 @@
         stalledAttempts = 0;
         return;
       }
-      alignLoadingAnchor(anchor);
+      // Avoid reordering visible skeletons if the native trigger is already near.
+      if (orderedAnchor || anchor.getBoundingClientRect().bottom >= innerHeight + PRELOAD_MARGIN) {
+        alignLoadingAnchor(anchor);
+      }
       const rect = anchor.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0 || rect.bottom >= innerHeight + PRELOAD_MARGIN) return;
 

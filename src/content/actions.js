@@ -1,11 +1,7 @@
 (() => {
   'use strict';
 
-  // Card action buttons on the homepage:
-  //  - 屏蔽视频: submits Bilibili's native “内容不感兴趣” (so the recommender
-  //    learns) and adds the video to the extension's video blocklist.
-  //  - 拉黑UP: native “内容不感兴趣”, the official account blacklist, and the
-  //    extension's UP blocklist, after confirmation.
+  // One confirmed action combines native feedback, official blocking and local filtering.
 
   const { LOCAL_KEYS } = globalThis.BTFConfig;
   const Cards = globalThis.BTFCards;
@@ -37,9 +33,10 @@
     toast.textContent = message;
     toast.classList.add('btf-action-toast--visible');
     clearTimeout(Number(toast.dataset.hideTimer || 0));
+    if (tone === 'pending') return;
     toast.dataset.hideTimer = String(setTimeout(() => {
       toast.classList.remove('btf-action-toast--visible');
-    }, tone === 'error' ? 5000 : 3000));
+    }, tone === 'error' ? 8000 : 4000));
   }
 
   function readFeedbackTarget(card, titleInfo) {
@@ -57,7 +54,7 @@
   }
 
   // ctx: { cards, storage: { getStrict, set }, getBlockedUp(uid),
-  //        onBlockedUpSaved(list), onBlockedVideoSaved(list), refilter() }
+  //        onBlockedUpSaved(list), refilter() }
   function create(ctx) {
     const submittedNoInterest = new Set();
     const inProgress = new Set();
@@ -115,13 +112,14 @@
       const statistics = encodeURIComponent(JSON.stringify({ appId: 100, platform: 5 }));
       const response = await fetch(`https://api.bilibili.com/x/relation/modify?statistics=${statistics}`, {
         method: 'POST',
+        signal: AbortSignal.timeout(15000),
         credentials: 'include',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
         body: body.toString()
       });
       if (!response.ok) throw new Error(`B站接口请求失败（HTTP ${response.status}）`);
       const result = await response.json();
-      if (Number(result?.code) !== 0) throw new Error(result?.message || `B站接口返回错误 ${result?.code}`);
+      if (result?.code !== 0 && result?.code !== '0') throw new Error(result?.message || `B站接口返回错误 ${result?.code}`);
     }
 
     function sharedMetaDirty(meta) {
@@ -153,23 +151,6 @@
       ctx.onBlockedUpSaved(next);
     }
 
-    async function saveBlockedVideo(video) {
-      const data = await ctx.storage.getStrict('local', {
-        [LOCAL_KEYS.blockedVideos]: [],
-        [LOCAL_KEYS.sharedMeta]: null
-      });
-      const current = Array.isArray(data[LOCAL_KEYS.blockedVideos]) ? data[LOCAL_KEYS.blockedVideos] : [];
-      const next = [
-        { bvid: video.bvid, title: video.title, upName: video.upName, addedAt: Date.now() },
-        ...current.filter((item) => item?.bvid !== video.bvid)
-      ];
-      await ctx.storage.set('local', {
-        [LOCAL_KEYS.blockedVideos]: next,
-        [LOCAL_KEYS.sharedMeta]: sharedMetaDirty(data[LOCAL_KEYS.sharedMeta])
-      });
-      ctx.onBlockedVideoSaved(next);
-    }
-
     function feedbackFromButton(button) {
       return {
         goto: String(button.dataset.feedbackGoto || ''),
@@ -183,77 +164,47 @@
       const upName = String(button.dataset.upName || `UID ${upUid}`);
       const card = ctx.cards.normalizeCardElement(button);
       if (!/^\d+$/.test(upUid) || inProgress.has(`up:${upUid}`)) return;
-      if (!globalThis.confirm(
-        `确定拉黑“${upName}”吗？\n\n`
-        + '1. 对当前内容标记“内容不感兴趣”\n'
-        + '2. 将该 UP 加入 B 站官方拉黑名单和插件屏蔽名单'
-      )) return;
+      const feedback = feedbackFromButton(button);
+      const detail = feedback.goto
+        ? '将先提交“内容不感兴趣”，成功后加入 B 站官方拉黑名单和插件屏蔽名单。'
+        : '此卡片没有“不感兴趣”入口，将直接加入 B 站官方拉黑名单和插件屏蔽名单。';
+      if (!globalThis.confirm(`确定拉黑“${upName}”吗？\n\n${detail}`)) return;
 
       inProgress.add(`up:${upUid}`);
       button.disabled = true;
       button.textContent = '处理中…';
+      showToast(`正在拉黑“${upName}”…`, 'pending');
       let noInterest = false;
       let official = false;
       try {
-        await requestNotInterested(feedbackFromButton(button), card);
-        noInterest = true;
+        if (feedback.goto) {
+          await requestNotInterested(feedback, card);
+          noInterest = true;
+        }
         await requestOfficialBlock(upUid);
         official = true;
         await saveOfficialBlockedUp(upUid, upName);
-        button.textContent = '已拉黑';
-        showToast(`已提交不感兴趣，并拉黑屏蔽：${upName}`, 'success');
-        ctx.refilter();
+        if (button.dataset.upUid === upUid) button.textContent = '已拉黑';
+        showToast(`B站拉黑成功，插件已屏蔽“${upName}”`, 'success');
       } catch (error) {
         const message = error?.message || error;
         if (official) {
           button.textContent = '已拉黑';
-          showToast(`B站两项操作已完成，但插件名单保存失败：${message}`, 'error');
-        } else if (noInterest) {
-          button.disabled = false;
-          button.textContent = '重试拉黑';
-          showToast(`已提交不感兴趣，但拉黑失败：${message}`, 'error');
+          showToast(`B站已拉黑“${upName}”，但插件名单保存失败：${message}`, 'error');
         } else {
           button.disabled = false;
-          button.textContent = '拉黑UP';
-          showToast(`操作失败，未拉黑且插件名单未修改：${message}`, 'error');
+          button.textContent = noInterest ? '重试拉黑' : '拉黑';
+          const prefix = noInterest ? '已提交不感兴趣。' : '';
+          const result = error?.name === 'TimeoutError'
+            ? `请求超时，请在B站黑名单中核实是否已拉黑“${upName}”`
+            : `拉黑“${upName}”失败：${message}`;
+          showToast(prefix + result, 'error');
         }
+        return;
       } finally {
         inProgress.delete(`up:${upUid}`);
       }
-    }
-
-    async function handleBlockVideo(button) {
-      const bvid = String(button.dataset.bvid || '');
-      if (!bvid || inProgress.has(`video:${bvid}`)) return;
-      const card = ctx.cards.normalizeCardElement(button);
-      inProgress.add(`video:${bvid}`);
-      button.disabled = true;
-      button.textContent = '处理中…';
-      let nativeError = '';
-      try {
-        // Best effort: the recommender learns from it, but the extension's
-        // own blocklist works even if the native menu is unavailable.
-        try {
-          await requestNotInterested(feedbackFromButton(button), card);
-        } catch (error) {
-          nativeError = String(error?.message || error);
-        }
-        await saveBlockedVideo({
-          bvid,
-          title: String(button.dataset.title || ''),
-          upName: String(button.dataset.upName || '')
-        });
-        showToast(nativeError
-          ? `已屏蔽该视频（未能提交 B 站不感兴趣：${nativeError}）`
-          : '已屏蔽该视频，并告诉 B 站“内容不感兴趣”', nativeError ? 'info' : 'success');
-        ctx.refilter();
-      } catch (error) {
-        button.disabled = false;
-        button.textContent = '屏蔽视频';
-        showToast(`屏蔽失败：${error?.message || error}`, 'error');
-      } finally {
-        inProgress.delete(`video:${bvid}`);
-      }
+      ctx.refilter();
     }
 
     function makeButton(className, onClick) {
@@ -261,7 +212,7 @@
       button.type = 'button';
       button.className = className;
       button.setAttribute('data-btf-ui', 'true');
-      // Buttons may sit inside the cover link: never let a click navigate.
+      // Cards may handle clicks on the entire row: never let a click navigate.
       ['mousedown', 'mouseup', 'pointerdown'].forEach((type) => {
         button.addEventListener(type, (event) => event.stopPropagation());
       });
@@ -273,75 +224,40 @@
       return button;
     }
 
-    function coverHost(card) {
-      return card.querySelector('.bili-video-card__image--wrap')
-        || card.querySelector('.bili-video-card__image')
-        || card.querySelector('a[href*="/video/"]:has(img)');
-    }
-
     function removeButtons(card) {
-      card.querySelector('.btf-card-actions')?.remove();
+      card.querySelectorAll('.btf-card-actions').forEach(node => node.remove());
       card.removeAttribute('data-btf-card-ui');
     }
 
     function ensureButtons(card, ownerInfo, titleInfo) {
       const upUid = String(ownerInfo.upUid || '');
-      const bvid = Cards.getBvid(titleInfo.url);
-      const feedback = readFeedbackTarget(card, titleInfo);
-      const canBlockUp = /^\d+$/.test(upUid) && Boolean(feedback);
-      if (!bvid && !canBlockUp) {
+      const placement = ownerInfo.ownerLink || ownerInfo.ownerElement;
+      if (!/^\d+$/.test(upUid) || !placement?.parentElement) {
         removeButtons(card);
         return;
       }
-      let container = card.querySelector('.btf-card-actions');
-      if (!container) {
-        container = document.createElement('span');
-        container.className = 'btf-card-actions';
-        container.setAttribute('data-btf-ui', 'true');
-        container.append(
-          makeButton('btf-block-video-button', handleBlockVideo),
-          makeButton('btf-block-up-button', handleBlockUp)
-        );
-        const host = coverHost(card);
-        if (host) {
-          if (getComputedStyle(host).position === 'static') host.setAttribute('data-btf-action-host', 'true');
-          host.append(container);
-        } else {
-          const placement = ownerInfo.ownerLink || ownerInfo.ownerElement;
-          if (!placement?.parentElement) return;
-          container.classList.add('btf-card-actions--inline');
-          placement.insertAdjacentElement('afterend', container);
-        }
-      }
       const upName = ownerInfo.upName || `UID ${upUid}`;
-      const videoButton = container.querySelector('.btf-block-video-button');
-      const upButton = container.querySelector('.btf-block-up-button');
-      [videoButton, upButton].forEach((button) => {
-        button.dataset.feedbackGoto = feedback?.goto || '';
-        button.dataset.feedbackBvid = feedback?.bvid || '';
-        button.dataset.feedbackId = feedback?.id || '';
-      });
-
-      videoButton.hidden = !bvid;
-      videoButton.dataset.bvid = bvid;
-      videoButton.dataset.title = titleInfo.title || '';
-      videoButton.dataset.upName = ownerInfo.upName || '';
-      videoButton.title = '屏蔽这个视频，并提交 B 站“内容不感兴趣”';
-      videoButton.setAttribute('aria-label', videoButton.title);
-      if (!inProgress.has(`video:${bvid}`)) {
-        videoButton.disabled = false;
-        videoButton.textContent = '屏蔽视频';
+      let group = card.querySelector('.btf-card-actions');
+      if (!group) {
+        group = document.createElement('span');
+        group.dataset.btfUi = 'true';
+        group.className = 'btf-card-actions';
+        group.append(makeButton('btf-block-up-button', handleBlockUp));
       }
-
-      upButton.hidden = !canBlockUp;
+      if (placement.nextElementSibling !== group) placement.after(group);
+      const upButton = group.querySelector('.btf-block-up-button');
+      const feedback = readFeedbackTarget(card, titleInfo);
+      upButton.dataset.feedbackGoto = feedback?.goto || '';
+      upButton.dataset.feedbackBvid = feedback?.bvid || '';
+      upButton.dataset.feedbackId = feedback?.id || '';
       const official = ctx.getBlockedUp(upUid)?.source === 'official';
       upButton.dataset.upUid = upUid;
       upButton.dataset.upName = upName;
-      upButton.title = official ? `${upName} 已在 B站拉黑名单中` : `标记内容不感兴趣，并拉黑屏蔽 ${upName}`;
+      upButton.title = official ? `${upName} 已在 B站拉黑名单中` : `拉黑屏蔽 ${upName}`;
       upButton.setAttribute('aria-label', upButton.title);
       if (!inProgress.has(`up:${upUid}`)) {
         upButton.disabled = official;
-        upButton.textContent = official ? '已拉黑' : '拉黑UP';
+        upButton.textContent = official ? '已拉黑' : '拉黑';
       }
       card.setAttribute('data-btf-card-ui', 'true');
     }
